@@ -1,0 +1,27 @@
+# Public override, used by start-public.sh. The secret values come from the
+# environment of the compose process (read from KeePassXC); they are mounted
+# as files under /run/secrets and are never in a container's environment.
+secrets:
+  google_client_secret:
+    environment: GOOGLE_CLIENT_SECRET
+  tunnel_token:
+    environment: TUNNEL_TOKEN
+
+services:
+  tracker:
+    environment:
+      GOOGLE_CLIENT_SECRET_FILE: /run/secrets/google_client_secret
+    secrets:
+      - source: google_client_secret
+        uid: "999"
+        gid: "999"
+        mode: 0400
+
+  cloudflared:
+    environment:
+      TUNNEL_TOKEN_FILE: /run/secrets/tunnel_token
+    secrets:
+      - source: tunnel_token
+        uid: "65532"
+        gid: "65532"
+        mode: 0400

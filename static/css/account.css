@@ -1,0 +1,52 @@
+/* Accounts: the gate screens (sign-in, join, name your baby), the Members card and the share dialog.
+   Tokens, .panel, .btn, .input and .field come from style.css. */
+
+.gate[hidden], .account [hidden], .share [hidden], .gate [hidden] { display: none !important; }
+body.gating > header, body.gating > main { visibility: hidden; }
+
+.gate {
+  position: fixed; inset: 0; z-index: 50; overflow-y: auto;
+  display: grid; place-items: center; padding: 24px 16px;
+  background: var(--bg);
+}
+.gate-card { width: min(100%, 380px); display: grid; gap: 16px; justify-items: center; text-align: center; padding: 28px 20px; }
+.gate-card h1 { margin: 0; font-size: var(--fs-title); font-weight: 800; line-height: 1.2; }
+.gate-card p { margin: 0; }
+.gate-mark { border-radius: 16px; }
+.gate-form { display: grid; gap: 16px; width: 100%; text-align: left; }
+.gate-btn { width: 100%; min-height: var(--tap-primary); text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+.gate-error, .acc-error { color: var(--danger); font-size: var(--fs-small); }
+
+.account { display: grid; gap: 12px; }
+.account h2 { margin: 0; font-size: 16px; font-weight: 700; }
+.acc-sub-title { margin: 4px 0 0; font-size: var(--fs-small); font-weight: 600; color: var(--muted); }
+.acc-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.acc-row { display: flex; align-items: center; gap: 12px; min-height: 56px; border-top: 1px solid var(--line); }
+.acc-row:first-child { border-top: 0; }
+.acc-who { flex: 1; min-width: 0; }
+.acc-name { font-weight: 600; overflow-wrap: anywhere; }
+.acc-sub { font-size: var(--fs-small); overflow-wrap: anywhere; }
+.acc-you {
+  margin-left: 8px; padding: 2px 8px; border-radius: var(--r-pill);
+  background: var(--sunk); color: var(--muted); font-size: var(--fs-caption); font-weight: 600;
+}
+.acc-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.acc-status:empty { display: none; }
+.acc-switch select { width: 100%; }
+
+.share {
+  border: 1px solid var(--line); border-radius: var(--r-sheet); padding: 0;
+  background: var(--surface); color: var(--text);
+  width: min(92vw, 380px); max-height: 92vh;
+}
+.share::backdrop { background: var(--scrim); }
+.share-body { display: grid; gap: 12px; padding: 20px; text-align: center; justify-items: center; }
+.share-body h2 { margin: 0; font-size: var(--fs-heading); }
+.share-body p { margin: 0; }
+.share-qr { width: min(100%, 240px); background: #fff; padding: 8px; border-radius: var(--r-tile); line-height: 0; }
+.share-qr svg { width: 100%; height: auto; display: block; }
+.share-url { flex: 1 1 12rem; min-width: 0; font-size: var(--fs-small); }
+.share-link { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+.share-link .btn { flex: 0 0 auto; }
+.share-copied { min-height: 1.2em; font-size: var(--fs-small); }
+.share-count { font-size: var(--fs-heading); font-weight: 700; font-variant-numeric: tabular-nums; }
