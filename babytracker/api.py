@@ -7,17 +7,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime
 
 from babytracker import models, reminders, timer
 from babytracker.auth import BabyCtx, StoreDep, accounts_router, auth_router, csrf_guard
-from babytracker.db import COMPLETIONS, REMINDERS, SETTINGS_TABLE, TABLES, Row, Store, utcnow
+from babytracker.db import COMPLETIONS, REMINDERS, SETTINGS_TABLE, TABLES, QuotaExceededError, Row, Store, utcnow
 from babytracker.models import (
     Active,
     BreastEstimateIn,
@@ -88,6 +88,67 @@ EXAMPLE_MINUTES = (10, 20)
 BREAST_DROPS    = {'breast': {'bottle_ml'}}
 # Ticks listed in a reminder's history.
 MAX_COMPLETIONS = 100
+# Every JSON body the API accepts is a few hundred bytes; reject anything far larger before parsing it.
+MAX_BODY_BYTES = 64 * 1024
+
+
+class BodyTooLarge(Exception):
+    'A streamed request body grew past MAX_BODY_BYTES'
+
+
+class BodyLimitMiddleware:
+    '''
+    Reject request bodies over max_bytes before FastAPI buffers and JSON-decodes them, so an
+    anonymous client cannot exhaust the 512M container (CWE-770). Content-Length is checked first;
+    a chunked body is counted as it streams.
+    '''
+
+    def __init__(self, app: Any, max_bytes: int = MAX_BODY_BYTES) -> None:
+        self.app       = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope['type'] != 'http':
+            await self.app(scope, receive, send)
+            return
+        headers = {key.lower(): value for key, value in scope['headers']}
+        length  = headers.get(b'content-length')
+        if length is not None:
+            try:
+                too_large = int(length) > self.max_bytes
+            except ValueError:
+                too_large = True
+            if too_large:
+                await self._reject(send)
+                return
+        received = 0
+
+        async def limited() -> Any:
+            nonlocal received
+            message = await receive()
+            if message['type'] == 'http.request':
+                received += len(message.get('body', b''))
+                if received > self.max_bytes:
+                    raise BodyTooLarge
+            return message
+
+        try:
+            await self.app(scope, limited, send)
+        except BodyTooLarge:
+            await self._reject(send)
+
+    async def _reject(self, send: Any) -> None:
+        body = b'{"detail":"request body too large"}'
+        await send({
+            'type': 'http.response.start',
+            'status': 413,
+            'headers': [
+                (b'content-type', b'application/json'),
+                (b'content-length', str(len(body)).encode()),
+                (b'connection', b'close'),
+            ],
+        })
+        await send({'type': 'http.response.body', 'body': body})
 
 router = APIRouter(prefix='/api')
 
@@ -378,14 +439,15 @@ def save_breast_estimate(store: StoreDep, ctx: BabyCtx, body: BreastEstimateIn) 
         if body.scope == 'all':
             overrides = body.default_ml is not None or body.manual_rate_ml_per_min is not None
             store.replace_breast_settings(ctx.baby_id, {**values, 'effective_from': None} if overrides else None)
-            return breast_estimate(store, ctx.baby_id)
-        rows    = settings_rows(store, ctx.baby_id)
-        current = rows[-1] if rows else None
-        before  = (current.default_ml, current.manual_rate_ml_per_min) if current else (None, None)
-        # Saving what is already in force would only add a row that changes nothing.
-        if before != (body.default_ml, body.manual_rate_ml_per_min):
-            store.insert(ctx.baby_id, SETTINGS_TABLE, {**values, 'effective_from': now})
-        return breast_estimate(store, ctx.baby_id)
+        else:
+            rows    = settings_rows(store, ctx.baby_id)
+            current = rows[-1] if rows else None
+            before  = (current.default_ml, current.manual_rate_ml_per_min) if current else (None, None)
+            # Saving what is already in force would only add a row that changes nothing.
+            if before != (body.default_ml, body.manual_rate_ml_per_min):
+                store.insert(ctx.baby_id, SETTINGS_TABLE, {**values, 'effective_from': now})
+    # The estimate reloads the history under its own short lock hold; keep that out of this one.
+    return breast_estimate(store, ctx.baby_id)
 
 
 @router.delete('/settings/breast-estimate')
@@ -393,7 +455,7 @@ def reset_breast_estimate(store: StoreDep, ctx: BabyCtx) -> BreastEstimateOut:
     'Forget every saved setting: all unweighed breast feeds go back to the learned rate and the configured default'
     with store.lock:
         store.replace_breast_settings(ctx.baby_id, None)
-        return breast_estimate(store, ctx.baby_id)
+    return breast_estimate(store, ctx.baby_id)
 
 
 @router.get('/events')
@@ -478,7 +540,8 @@ def create_feed(store: StoreDep, ctx: BabyCtx, body: FeedIn) -> Feed:
         assert isinstance(values['started_at'], datetime)
         values.update(timer.created(body, values['started_at']))
         values.update(timer.created_sides(body, values['started_at']))
-        return as_feed(store, ctx.baby_id, store.insert(ctx.baby_id, 'feeds', values))
+        row = store.insert(ctx.baby_id, 'feeds', values)
+    return as_feed(store, ctx.baby_id, row)
 
 
 @router.put('/feeds/{row_id}')
@@ -494,7 +557,8 @@ def update_feed(store: StoreDep, ctx: BabyCtx, row_id: int, body: FeedIn) -> Fee
         assert isinstance(values['started_at'], datetime)
         values.update(timer.edited(feed, body, values['started_at'], utcnow()))
         values.update(timer.edited_sides(feed, body))
-        return as_feed(store, ctx.baby_id, store.update(ctx.baby_id, 'feeds', row_id, values))
+        row = store.update(ctx.baby_id, 'feeds', row_id, values)
+    return as_feed(store, ctx.baby_id, row)
 
 
 @router.post('/feeds/{row_id}/stop')
@@ -504,21 +568,24 @@ def stop_feed(store: StoreDep, ctx: BabyCtx, row_id: int, body: FeedStopIn | Non
         feed    = stored_feed(store, ctx.baby_id, row_id)
         values  = timer.stop(feed, body.ended_at, utcnow())
         details = body.model_dump(exclude={'ended_at'} | BREAST_DROPS.get(feed.kind, set()), exclude_none=True)
-        return as_feed(store, ctx.baby_id, store.update(ctx.baby_id, 'feeds', row_id, {**values, **details}))
+        row     = store.update(ctx.baby_id, 'feeds', row_id, {**values, **details})
+    return as_feed(store, ctx.baby_id, row)
 
 
 @router.post('/feeds/{row_id}/pause')
 def pause_feed(store: StoreDep, ctx: BabyCtx, row_id: int) -> Feed:
     with store.lock:
         values = timer.pause(stored_feed(store, ctx.baby_id, row_id), utcnow())
-        return as_feed(store, ctx.baby_id, store.update(ctx.baby_id, 'feeds', row_id, values))
+        row    = store.update(ctx.baby_id, 'feeds', row_id, values)
+    return as_feed(store, ctx.baby_id, row)
 
 
 @router.post('/feeds/{row_id}/resume')
 def resume_feed(store: StoreDep, ctx: BabyCtx, row_id: int) -> Feed:
     with store.lock:
         values = timer.resume(stored_feed(store, ctx.baby_id, row_id), utcnow())
-        return as_feed(store, ctx.baby_id, store.update(ctx.baby_id, 'feeds', row_id, values))
+        row    = store.update(ctx.baby_id, 'feeds', row_id, values)
+    return as_feed(store, ctx.baby_id, row)
 
 
 @router.post('/feeds/{row_id}/side')
@@ -526,7 +593,8 @@ def switch_feed_side(store: StoreDep, ctx: BabyCtx, row_id: int, body: SideIn) -
     with store.lock:
         feed   = stored_feed(store, ctx.baby_id, row_id)
         values = timer.switch_side(feed, body.side, utcnow())
-        return as_feed(store, ctx.baby_id, store.update(ctx.baby_id, 'feeds', row_id, values)) if values else with_rates(store, ctx.baby_id, [feed])[0]
+        row    = store.update(ctx.baby_id, 'feeds', row_id, values) if values else None
+    return as_feed(store, ctx.baby_id, row) if row is not None else with_rates(store, ctx.baby_id, [feed])[0]
 
 
 @router.post('/nappies', status_code=201)
@@ -768,7 +836,24 @@ def create_app(db_path: str | None = None) -> FastAPI:
         yield
         app.state.store.close()
 
-    app = FastAPI(title='Baby tracker', lifespan=lifespan, dependencies=[Depends(csrf_guard)])
+    # The interactive docs load scripts from a third-party CDN on the app's own origin; keep them off
+    # unless explicitly enabled (BABY_DOCS=1) for a local development instance.
+    docs = os.environ.get('BABY_DOCS', '') == '1'
+    app  = FastAPI(
+        title       = 'Baby tracker',
+        lifespan    = lifespan,
+        dependencies= [Depends(csrf_guard)],
+        docs_url    = '/docs' if docs else None,
+        redoc_url   = '/redoc' if docs else None,
+        openapi_url = '/openapi.json' if docs else None,
+    )
+    app.add_middleware(BodyLimitMiddleware)
+
+    @app.exception_handler(QuotaExceededError)
+    async def quota_exceeded(request: Request, exc: QuotaExceededError) -> JSONResponse:
+        'Turn a per-baby/per-user hard limit into a clear 429 rather than a 500.'
+        return JSONResponse(status_code=429, content={'detail': str(exc)})
+
     app.include_router(router)
     app.include_router(auth_router)
     app.include_router(accounts_router)

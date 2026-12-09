@@ -509,6 +509,8 @@ class TestAdminSignInClaimsLegacyBaby:
         monkeypatch.setattr(auth, 'verify_id_token', lambda token, nonce, cfg: {'sub': sub, 'email': email, 'name': sub})
         login = client.get('/auth/login', follow_redirects=False)
         state = login.headers['location'].split('state=')[1].split('&')[0]
+        # TestClient speaks HTTP, so a Secure cookie is not replayed automatically; copy it by hand.
+        client.cookies.set(auth.LOGIN_COOKIE, login.cookies[auth.LOGIN_COOKIE])
         done  = client.get('/auth/callback', params={'code': 'c', 'state': state}, follow_redirects=False)
         assert done.status_code == 302, done.text
         client.cookies.clear()

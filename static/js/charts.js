@@ -28,6 +28,11 @@ const AVG_ROOM    = 1.16; // the y axis reaches this far past an average, so its
 const LABEL_GAP   = 0.15; // two average labels at the same end need this share of the plot height between them
 const DAY_MS      = 86400e3;
 const ROOMY_ROWS  = 14;   // pattern rows are 44 px tall up to here
+
+// Math.min(...xs) / Math.max(...xs) overflow the call stack on a large array (e.g. years of
+// entries); folding keeps it linear and safe. Empty arrays keep the same ±Infinity result.
+const minOf = (xs) => xs.reduce((low, x) => (x < low ? x : low), Infinity);
+const maxOf = (xs) => xs.reduce((high, x) => (x > high ? x : high), -Infinity);
 const TIGHT_ROWS  = 30;   // and 24 px past here
 const REOPEN_MS   = 20000;
 
@@ -249,7 +254,7 @@ function allKnots(span) {
 function lookbackModel(m) {
   const feeds = (m.events.feeds || []).filter((f) => f.ended_at && (f.intake_ml ?? null) !== null);
   if (!feeds.length) return { empty: true };
-  const since = startOfDay(new Date(Math.min(...feeds.map((f) => ms(f.started_at))))).getTime();
+  const since = startOfDay(new Date(minOf(feeds.map((f) => ms(f.started_at))))).getTime();
   if (m.range !== 'all') {
     const short = since > (m.days.length ? m.days[0].getTime() : m.now - m.span * DAY_MS);
     return { feeds, since: short ? since : null, span: m.span, knots: LOOKBACK_KNOTS[m.span] || allKnots(m.span), whole: null };
@@ -309,7 +314,7 @@ function fillLookback(m) {
   });
 }
 
-const colTotal = (def, parts) => (def.side ? Math.max(...parts) : parts.reduce((a, b) => a + b, 0));
+const colTotal = (def, parts) => (def.side ? maxOf(parts) : parts.reduce((a, b) => a + b, 0));
 
 // Each sleep/feed clipped to the local day (days can be 23 or 25 h); running ones end at now.
 function daySegments(day, events, now) {
@@ -610,8 +615,8 @@ function unitHTML(unit, shown, total) {
 // (the label is above it), else the end with the shorter columns.
 function labelSide(totals, value) {
   const reach = Math.max(1, Math.ceil(totals.length * 0.3));
-  const left  = Math.max(...totals.slice(0, reach));
-  const right = Math.max(...totals.slice(-reach));
+  const left  = maxOf(totals.slice(0, reach));
+  const right = maxOf(totals.slice(-reach));
   return left <= value || left <= right ? 'left' : 'right';
 }
 
@@ -708,7 +713,7 @@ function fillWeight(m) {
   if (!track) return;
 
   const grams = m.weighIns.map((w) => w.grams);
-  const scale = weightScale(Math.min(...grams), Math.max(...grams));
+  const scale = weightScale(minOf(grams), maxOf(grams));
   const lo    = scale.lo;
   const hi    = scale.top;
   fillYAxis(section, scale);

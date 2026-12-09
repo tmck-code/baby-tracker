@@ -52,6 +52,11 @@ def google(monkeypatch):
 def start(anon_client, path='/auth/login'):
     response = anon_client.get(path, follow_redirects=False)
     assert response.status_code == 302
+    # TestClient speaks HTTP, so a Secure cookie is not replayed automatically; copy it by hand.
+    for name in (auth.LOGIN_COOKIE, auth.INVITE_COOKIE):
+        value = response.cookies.get(name)
+        if value:
+            anon_client.cookies.set(name, value)
     return response, parse_qs(urlsplit(response.headers['location']).query)
 
 

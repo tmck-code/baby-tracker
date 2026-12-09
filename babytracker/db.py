@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import duckdb
@@ -181,6 +181,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at TIMESTAMP NOT NULL
 );
 
+-- invite_token is a legacy column: the invite is now carried through sign-in in an HttpOnly cookie,
+-- so no bearer token is ever written to the database file (only sha256 hashes are, as above).
 CREATE TABLE IF NOT EXISTS login_states (
     state_hash    VARCHAR PRIMARY KEY,
     code_verifier VARCHAR,
@@ -207,6 +209,20 @@ ALTER TABLE weights         ADD COLUMN IF NOT EXISTS baby_id BIGINT;
 ALTER TABLE expresses       ADD COLUMN IF NOT EXISTS baby_id BIGINT;
 ALTER TABLE breast_settings ADD COLUMN IF NOT EXISTS baby_id BIGINT;
 ALTER TABLE reminders       ADD COLUMN IF NOT EXISTS baby_id BIGINT;
+
+-- Tenancy lookups and the per-baby row caps below scan by baby_id; these keep both cheap.
+CREATE INDEX IF NOT EXISTS sleeps_baby_id          ON sleeps(baby_id);
+CREATE INDEX IF NOT EXISTS feeds_baby_id           ON feeds(baby_id);
+CREATE INDEX IF NOT EXISTS nappies_baby_id         ON nappies(baby_id);
+CREATE INDEX IF NOT EXISTS weights_baby_id         ON weights(baby_id);
+CREATE INDEX IF NOT EXISTS expresses_baby_id       ON expresses(baby_id);
+CREATE INDEX IF NOT EXISTS breast_settings_baby_id ON breast_settings(baby_id);
+CREATE INDEX IF NOT EXISTS reminders_baby_id       ON reminders(baby_id);
+CREATE INDEX IF NOT EXISTS memberships_baby_id     ON memberships(baby_id);
+CREATE INDEX IF NOT EXISTS memberships_user_id     ON memberships(user_id);
+CREATE INDEX IF NOT EXISTS invites_baby_id         ON invites(baby_id);
+CREATE INDEX IF NOT EXISTS login_states_expires_at ON login_states(expires_at);
+CREATE INDEX IF NOT EXISTS sessions_user_id        ON sessions(user_id);
 '''
 
 TIMED_TABLES   = ('sleeps', 'feeds', 'expresses')
@@ -221,9 +237,24 @@ COMPLETIONS    = 'reminder_completions'
 BABY_TABLES    = TABLES + (SETTINGS_TABLE, REMINDERS)
 LEGACY_KEY     = 'legacy_baby_id'
 
+# Hard limits so one self-registered account cannot exhaust the shared single-writer service or its
+# disk. They are deliberately generous for a real family and far below the numbers a flood needs.
+MAX_ROWS_PER_BABY      = 50_000              # per entry table (sleeps, feeds, nappies, weights, expresses)
+MAX_REMINDERS_PER_BABY = 200
+MAX_SETTINGS_PER_BABY  = 200
+MAX_INVITES_PER_BABY   = 20                  # open (unused, unrevoked, unexpired) invites at once
+MAX_BABIES_PER_USER    = 50
+MAX_LOGIN_STATES       = 1_000               # pending sign-ins kept at once
+MAX_MEMBERSHIPS        = 100                 # rows listed by memberships(); above MAX_BABIES_PER_USER
+INVITE_RETENTION_DAYS  = 7                   # used/revoked/expired invites are deleted after this
+
 
 class LastMemberError(Exception):
     'The last remaining member of a baby cannot leave or be removed'
+
+
+class QuotaExceededError(Exception):
+    'A per-baby or per-user hard limit was reached'
 
 
 def utcnow() -> datetime:
@@ -254,6 +285,8 @@ class Store:
         self._conn.execute(SCHEMA)
         self._conn.execute(MIGRATION)
         self._backfill_legacy_baby()
+        self.purge_login_states(utcnow())
+        self.purge_invites(utcnow())
 
     def _backfill_legacy_baby(self) -> None:
         'Give rows from before accounts (NULL baby_id) to one baby, created once. Safe to repeat.'
@@ -286,6 +319,17 @@ class Store:
     def _owns_reminder(self, baby_id: int, reminder_id: int) -> bool:
         return bool(self.query(f'SELECT 1 AS x FROM {REMINDERS} WHERE id = ? AND baby_id = ?', [reminder_id, baby_id]))
 
+    def _check_quota(self, baby_id: int, table: str) -> None:
+        'Reject a row that would take a baby past one of its hard limits.'
+        limit = {REMINDERS: MAX_REMINDERS_PER_BABY, SETTINGS_TABLE: MAX_SETTINGS_PER_BABY}.get(
+            table, MAX_ROWS_PER_BABY if table in TABLES else None
+        )
+        if limit is None:
+            return
+        count = int(str(self.query(f'SELECT count(*) AS n FROM {table} WHERE baby_id = ?', [baby_id])[0]['n']))
+        if count >= limit:
+            raise QuotaExceededError(f'{table} limit of {limit} rows per baby reached')
+
     def insert(self, baby_id: int, table: str, values: Row) -> Row:
         'Insert a row for this baby. A completion of a reminder this baby does not own raises LookupError.'
         if table == COMPLETIONS:
@@ -293,6 +337,7 @@ class Store:
                 raise LookupError(f'reminder {values["reminder_id"]} not found')
         else:
             values = {**values, 'baby_id': baby_id}
+        self._check_quota(baby_id, table)
         columns = ', '.join(values)
         marks   = ', '.join('?' for _ in values)
         return self.query(f'INSERT INTO {table} ({columns}) VALUES ({marks}) RETURNING *', list(values.values()))[0]
@@ -442,6 +487,11 @@ class Store:
             count = self.query('SELECT count(*) AS n FROM memberships WHERE baby_id = ?', [baby_id])[0]['n']
             if count == 1:
                 raise LastMemberError(f'baby {baby_id} would have no members')
+            # The removed member must not be able to rejoin with an invite they minted beforehand.
+            self.query(
+                'UPDATE invites SET revoked_at = ? WHERE baby_id = ? AND created_by = ? AND used_at IS NULL AND revoked_at IS NULL',
+                [utcnow(), baby_id, user_id],
+            )
             self.query('DELETE FROM memberships WHERE user_id = ? AND baby_id = ?', [user_id, baby_id])
             return True
 
@@ -457,19 +507,37 @@ class Store:
         sql = '''
             SELECT m.baby_id, b.name, m.created_at
             FROM memberships m JOIN babies b ON b.id = m.baby_id
-            WHERE m.user_id = ? ORDER BY m.created_at, m.baby_id
+            WHERE m.user_id = ? ORDER BY m.created_at, m.baby_id LIMIT ?
         '''
-        return self.query(sql, [user_id])
+        return self.query(sql, [user_id, MAX_MEMBERSHIPS])
+
+    def membership_count(self, user_id: int) -> int:
+        'How many babies the user belongs to (for the per-user cap in the sign-up path)'
+        return int(str(self.query('SELECT count(*) AS n FROM memberships WHERE user_id = ?', [user_id])[0]['n']))
 
     def is_member(self, user_id: int, baby_id: int) -> bool:
         return bool(self.query('SELECT 1 AS x FROM memberships WHERE user_id = ? AND baby_id = ?', [user_id, baby_id]))
 
     def create_invite(self, token_hash: str, baby_id: int, created_by: int, expires_at: datetime) -> Row:
-        sql = '''
-            INSERT INTO invites (token_hash, baby_id, created_by, created_at, expires_at)
-            VALUES (?, ?, ?, ?, ?) RETURNING *
-        '''
-        return self.query(sql, [token_hash, baby_id, created_by, utcnow(), expires_at])[0]
+        with self.lock:
+            now = utcnow()
+            self.purge_invites(now)
+            open_count = int(str(self.query(
+                'SELECT count(*) AS n FROM invites WHERE baby_id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
+                [baby_id, now],
+            )[0]['n']))
+            if open_count >= MAX_INVITES_PER_BABY:
+                raise QuotaExceededError(f'invite limit of {MAX_INVITES_PER_BABY} per baby reached')
+            sql = '''
+                INSERT INTO invites (token_hash, baby_id, created_by, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?) RETURNING *
+            '''
+            return self.query(sql, [token_hash, baby_id, created_by, now, expires_at])[0]
+
+    def purge_invites(self, now: datetime) -> None:
+        'Delete invites old enough that no state a caller can still see matters (bounded growth).'
+        cutoff = now - timedelta(days=INVITE_RETENTION_DAYS)
+        self.query('DELETE FROM invites WHERE expires_at <= ?', [cutoff])
 
     def invite_by_hash(self, token_hash: str) -> Row | None:
         'The invite with its baby name, in any state (the caller judges used, revoked, expired)'
@@ -485,14 +553,21 @@ class Store:
         with self.lock:
             self._conn.execute('BEGIN')
             try:
-                sql = '''
-                    UPDATE invites SET used_at = ?, used_by = ?
-                    WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
-                    RETURNING *
-                '''
-                rows = self.query(sql, [now, user_id, token_hash, now])
-                if rows:
-                    self.add_member(user_id, int(str(rows[0]['baby_id'])))
+                rows = []
+                candidate = self.query('SELECT baby_id, created_by FROM invites WHERE token_hash = ?', [token_hash])
+                if candidate:
+                    baby_id = int(str(candidate[0]['baby_id']))
+                    creator = int(str(candidate[0]['created_by']))
+                    # An invite dies with its creator's membership: a removed member cannot rejoin.
+                    if self.is_member(creator, baby_id):
+                        sql = '''
+                            UPDATE invites SET used_at = ?, used_by = ?
+                            WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+                            RETURNING *
+                        '''
+                        rows = self.query(sql, [now, user_id, token_hash, now])
+                        if rows:
+                            self.add_member(user_id, int(str(rows[0]['baby_id'])))
                 self._conn.execute('COMMIT')
             except Exception:
                 self._conn.execute('ROLLBACK')
@@ -508,12 +583,13 @@ class Store:
         return bool(self.query(sql, [utcnow(), invite_id, baby_id]))
 
     def open_invites(self, baby_id: int, now: datetime) -> list[Row]:
+        self.purge_invites(now)
         sql = '''
             SELECT * FROM invites
             WHERE baby_id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
-            ORDER BY created_at DESC, id DESC
+            ORDER BY created_at DESC, id DESC LIMIT ?
         '''
-        return self.query(sql, [baby_id, now])
+        return self.query(sql, [baby_id, now, MAX_INVITES_PER_BABY])
 
     def create_session(self, token_hash: str, user_id: int, baby_id: int | None, expires_at: datetime) -> None:
         sql = 'INSERT INTO sessions (token_hash, user_id, baby_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)'
@@ -529,19 +605,28 @@ class Store:
     def delete_session(self, token_hash: str) -> None:
         self.query('DELETE FROM sessions WHERE token_hash = ?', [token_hash])
 
-    def save_login_state(
-        self,
-        state_hash:    str,
-        code_verifier: str,
-        nonce:         str,
-        invite_token:  str | None,
-        expires_at:    datetime,
-    ) -> None:
-        sql = '''
-            INSERT INTO login_states (state_hash, code_verifier, nonce, invite_token, created_at, expires_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-        '''
-        self.query(sql, [state_hash, code_verifier, nonce, invite_token, utcnow(), expires_at])
+    def save_login_state(self, state_hash: str, code_verifier: str, nonce: str, expires_at: datetime) -> None:
+        'Remember a pending sign-in. Expired rows are purged and the table is capped (no bearer token is stored).'
+        with self.lock:
+            now = utcnow()
+            self.purge_login_states(now)
+            count = int(str(self.query('SELECT count(*) AS n FROM login_states')[0]['n']))
+            if count >= MAX_LOGIN_STATES:
+                excess = count - MAX_LOGIN_STATES + 1
+                self.query(
+                    'DELETE FROM login_states WHERE state_hash IN '
+                    '(SELECT state_hash FROM login_states ORDER BY created_at, state_hash LIMIT ?)',
+                    [excess],
+                )
+            sql = '''
+                INSERT INTO login_states (state_hash, code_verifier, nonce, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?)
+            '''
+            self.query(sql, [state_hash, code_verifier, nonce, now, expires_at])
+
+    def purge_login_states(self, now: datetime) -> None:
+        'Forgotten pending sign-ins hold no useful state past their expiry.'
+        self.query('DELETE FROM login_states WHERE expires_at <= ?', [now])
 
     def pop_login_state(self, state_hash: str, now: datetime) -> Row | None:
         'Single use: the state is deleted whether or not it has expired'

@@ -350,4 +350,15 @@ added to an existing database at startup; old rows are not rewritten.
 Summaries add `express_ml` / `express_count`, counting finished sessions only
 (by the day they started).
 
-Interactive docs: `http://localhost:8765/docs` (needs internet for its assets; the app itself does not).
+Interactive docs are off in the shipped app (the pages load scripts from a third-party
+CDN on the app's own origin). Enable them for a local instance with `BABY_DOCS=1`, then
+open `http://localhost:8765/docs`.
+
+### Hard limits
+
+One self-registered account must not be able to exhaust the shared, single-writer service. The
+store enforces per-baby caps (50,000 rows per entry table, 200 reminders, 200 saved breast-estimate
+rows, 20 open invites) and 50 babies per user; requests over them get `429`. Request bodies are
+capped at 64 KiB and rejected before they are buffered or parsed. Pending sign-ins (1,000 at once)
+and expired or used invites are purged automatically, and a removed member's invites are revoked so
+they cannot rejoin.

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import logging
 import os
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -22,10 +24,14 @@ from pydantic import BaseModel, Field
 from babytracker import db
 from babytracker.db import LastMemberError, Row, Store
 
-COOKIE         = 'baby_session'
-SESSION_DAYS   = 30
-INVITE_HOURS = 24
-LOGIN_MINUTES  = 10
+COOKIE          = 'baby_session'
+LOGIN_COOKIE    = 'baby_login_state'
+INVITE_COOKIE   = 'baby_login_invite'
+SESSION_DAYS    = 30
+INVITE_HOURS    = 24
+LOGIN_MINUTES   = 10
+# A real invite token is token_urlsafe(32) (43 characters); anything else is ignored.
+INVITE_PATTERN  = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 GOOGLE_AUTH    = 'https://accounts.google.com/o/oauth2/v2/auth'
 GOOGLE_TOKEN   = 'https://oauth2.googleapis.com/token'
 GOOGLE_CERTS   = 'https://www.googleapis.com/oauth2/v3/certs'
@@ -205,16 +211,18 @@ auth_router = APIRouter(prefix='/auth')
 
 
 @auth_router.get('/login')
-def login(store: StoreDep, invite: str | None = None) -> RedirectResponse:
+def login(request: Request, store: StoreDep, invite: str | None = None) -> RedirectResponse:
     cfg      = settings()
     if not cfg.client_secret:
         read_client_secret(report=True)
         raise HTTPException(503, 'google_signin_not_configured')
+    # The invite is carried through sign-in in an HttpOnly cookie, never in login_states.
+    invite   = invite if invite and INVITE_PATTERN.match(invite) else None
     state    = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
     nonce    = secrets.token_urlsafe(16)
     now      = db.utcnow()
-    store.save_login_state(sha256(state), verifier, nonce, invite, now + timedelta(minutes=LOGIN_MINUTES))
+    store.save_login_state(sha256(state), verifier, nonce, now + timedelta(minutes=LOGIN_MINUTES))
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
     query = urlencode({
         'client_id':             cfg.client_id,
@@ -226,18 +234,24 @@ def login(store: StoreDep, invite: str | None = None) -> RedirectResponse:
         'code_challenge':        challenge,
         'code_challenge_method': 'S256',
     })
-    return RedirectResponse(f'{GOOGLE_AUTH}?{query}', status_code=302)
+    response = RedirectResponse(f'{GOOGLE_AUTH}?{query}', status_code=302)
+    response.set_cookie(LOGIN_COOKIE, state, max_age=LOGIN_MINUTES * 60, httponly=True, secure=True, samesite='lax', path='/auth')
+    if invite:
+        response.set_cookie(INVITE_COOKIE, invite, max_age=LOGIN_MINUTES * 60, httponly=True, secure=True, samesite='lax', path='/auth')
+    return response
 
 
 @auth_router.get('/callback')
-def callback(store: StoreDep, code: str | None = None, state: str | None = None) -> RedirectResponse:
+def callback(request: Request, store: StoreDep, code: str | None = None, state: str | None = None) -> RedirectResponse:
     # Every failure below is logged with its reason and no secret, code or token.
     if not code or not state:
         log.warning('sign-in callback without code or state')
         return login_redirect('/', 'login_failed')
-    saved = store.pop_login_state(sha256(state), db.utcnow())
-    if saved is None:
-        log.warning('sign-in callback with an unknown or expired state')
+    expected = request.cookies.get(LOGIN_COOKIE)
+    saved    = store.pop_login_state(sha256(state), db.utcnow())
+    # The state is single use and must belong to the browser that started the flow (login CSRF).
+    if saved is None or not expected or not hmac.compare_digest(expected.encode(), state.encode()):
+        log.warning('sign-in callback with an unknown, expired or foreign state')
         return login_redirect('/', 'login_failed')
     cfg = settings()
     if not cfg.client_secret:
@@ -263,9 +277,13 @@ def callback(store: StoreDep, code: str | None = None, state: str | None = None)
     babies  = store.memberships(user_id)
     current = babies[0]['baby_id'] if babies else None
     assert current is None or isinstance(current, int)
-    invite   = saved.get('invite_token')
+    invite   = request.cookies.get(INVITE_COOKIE)
+    invite   = invite if invite and INVITE_PATTERN.match(invite) else None
     response = login_redirect(f'/join/{invite}' if invite else '/')
     start_session(response, store, user_id, current)
+    response.delete_cookie(LOGIN_COOKIE, path='/auth')
+    if invite:
+        response.delete_cookie(INVITE_COOKIE, path='/auth')
     return response
 
 
@@ -306,6 +324,8 @@ def me(user: UserDep, store: StoreDep) -> dict[str, object]:
 
 @accounts_router.post('/babies', status_code=201)
 def add_baby(body: BabyIn, user: UserDep, store: StoreDep) -> dict[str, object]:
+    if store.membership_count(user.user_id) >= db.MAX_BABIES_PER_USER:
+        raise HTTPException(429, 'baby_limit_reached')
     baby    = store.create_baby(body.name.strip())
     baby_id = baby['id']
     assert isinstance(baby_id, int)
@@ -367,12 +387,19 @@ def find_invite(store: Store, token: str) -> Row:
     return invite
 
 
+def invite_creator_gone(store: Store, invite: Row) -> bool:
+    'An invite is only usable while the member who minted it still belongs to the baby.'
+    return not store.is_member(int(str(invite['created_by'])), int(str(invite['baby_id'])))
+
+
 @accounts_router.get('/invites/{token}/preview')
 def preview_invite(token: str, user: UserDep, store: StoreDep) -> dict[str, object]:
     invite  = find_invite(store, token)
     problem = invite_problem(invite, db.utcnow())
     if problem:
         raise HTTPException(410, problem)
+    if invite_creator_gone(store, invite):
+        raise HTTPException(410, 'invite_revoked')
     return {
         'baby_name':  invite['baby_name'],
         'expires_at': iso(invite['expires_at']),
@@ -389,6 +416,8 @@ def accept_invite(token: str, user: UserDep, store: StoreDep) -> dict[str, objec
         problem = invite_problem(invite, db.utcnow())
         if problem:
             raise HTTPException(410, problem)
+        if invite_creator_gone(store, invite):
+            raise HTTPException(410, 'invite_revoked')
         if store.redeem_invite(sha256(token), user.user_id, db.utcnow()) is None:
             raise HTTPException(410, 'invite_used')
     store.set_session_baby(user.token_hash, baby_id)
