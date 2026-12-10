@@ -8,7 +8,9 @@ services:
       target: app
     restart: unless-stopped
     ports:
-      - "${BABY_PORT:-8765}:8000"
+      # Loopback only: the public stack reaches the app as tracker:8000 over the Compose
+      # network, so the host port is for local use and must not be exposed to the LAN.
+      - "127.0.0.1:${BABY_PORT:-8765}:8000"
     environment:
       BABY_DB_PATH: /data/baby.duckdb
       # ml counted for a breast feed that has no before/after weights (an estimate).
