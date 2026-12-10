@@ -9,6 +9,9 @@ secrets:
 
 services:
   tracker:
+    # Public mode exposes no host port: cloudflared reaches the app as tracker:8000
+    # over the Compose network, so the tunnel is the only ingress.
+    ports: !reset []
     environment:
       GOOGLE_CLIENT_SECRET_FILE: /run/secrets/google_client_secret
     secrets:
