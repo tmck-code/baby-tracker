@@ -157,7 +157,7 @@ export function createLookback() {
       const long = cfg.sinceLabel ? ['no data before', cfg.sinceLabel] : [];
       const words = long.length && room >= Math.max(...long.map((t) => textW(t, 6.2))) + 8 ? long
         : room >= textW('no data', 6.2) + 8 ? ['no data'] : [];
-      gapHTML = `<g class="recent-gap" aria-hidden="true">
+      gapHTML = `<g class="recent-gap" data-s="gap" aria-hidden="true">
         <rect x="${gx}" y="${TOP}" width="${r1(room)}" height="${BASE - TOP}" fill="url(#${gapHatch})"/>
         <line class="recent-gap-edge" x1="${gx}" x2="${gx}" y1="${TOP}" y2="${BASE}"/>
         ${words.map((t, i) => `<text class="recent-gap-text" x="${mid}" y="${r1(my + 4 + (i - (words.length - 1) / 2) * 13)}" text-anchor="middle">${esc(t)}</text>`).join('')}
@@ -222,19 +222,27 @@ export function createLookback() {
     const had     = host.contains(document.activeElement) ? document.activeElement.dataset.knot : null;
     const focused = ui.moved && had === String(ui.moved[0]) ? String(ui.moved[1]) : had;
     const hatch   = `recent-hatch-${ui.id}`;
+    // With cfg.isolated (a function giving the isolated series kind or null) the keys are toggle buttons.
+    const isolated = typeof cfg.isolated === 'function' ? cfg.isolated() : undefined;
+    const key = ([kind, text]) => {
+      const swatch = `<span class="recent-swatch is-${esc(kind)}"></span>${esc(text)}`;
+      return isolated === undefined
+        ? `<span class="recent-key">${swatch}</span>`
+        : `<button type="button" class="recent-key legend-item${isolated && isolated !== kind ? ' is-off' : ''}" data-series="${esc(kind)}" aria-pressed="${isolated === kind}">${swatch}</button>`;
+    };
     const legend  = !cfg.legend?.length ? '' : `
-    <div class="recent-legend">${cfg.legend.map(([kind, text]) => `<span class="recent-key"><span class="recent-swatch is-${esc(kind)}"></span>${esc(text)}</span>`).join('')}</div>`;
+    <div class="recent-legend">${cfg.legend.map(key).join('')}</div>`;
     const html = `
     <svg class="recent-chart" width="${W}" height="${HEIGHT}" viewBox="0 0 ${W} ${HEIGHT}" role="group" aria-label="${esc(cfg.label)}">
       <defs><pattern id="${hatch}" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
         <rect class="recent-hatch-bg" width="4" height="4"/><rect class="recent-hatch-fg" width="2" height="4"/></pattern>${gap ? `
         <pattern id="${gapHatch}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect class="recent-gap-fg" width="1.5" height="6"/></pattern>` : ''}</defs>
       ${gapHTML}
-      <path d="${all}V${BASE}Z" fill="url(#${hatch})"/>
-      <path class="recent-bottle" d="${bottle}V${BASE}Z"/>
+      <path data-s="breast" d="${all}V${BASE}Z" fill="url(#${hatch})"/>
+      <path data-s="bottle" class="recent-bottle" d="${bottle}V${BASE}Z"/>
       <g aria-hidden="true">${grid}</g>
-      <path class="recent-band" d="${band}"/>
-      <path class="recent-line" d="${all}"/>
+      <path data-s="band" class="recent-band" d="${band}"/>
+      <path data-s="breast" class="recent-line" d="${all}"/>
       <line class="recent-base" x1="${x0}" x2="${W}" y1="${BASE}" y2="${BASE}"/>
       ${originHTML}
       ${knotsHTML}

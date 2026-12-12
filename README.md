@@ -284,6 +284,9 @@ bash update.sh ~/baby-tracker-update.zip --up
 | GET | `/api/settings/breast-estimate` | the Settings page: saved rows (`history`, newest first; `current` = the one in force now), `in_force` (source, rate, default, worked examples), the pooled sum (`pool`), the rule constants (`rule`), input `limits`, and every weighed breast feed (`weighed`, newest first) with `used` or the `reason` it is not |
 | PUT | `/api/settings/breast-estimate` | `{"default_ml": 0-300\|null, "manual_rate_ml_per_min": >0-20\|null, "scope": "all"\|"future"}` (null = no override). `all` replaces the history with one row from the beginning; `future` adds a row effective from now. 422 on bad values. Returns the same body as GET |
 | DELETE | `/api/settings/breast-estimate` | reset: clears the saved rows, so every feed is back on the calculated rate and `BABY_BREAST_DEFAULT_ML`. Returns the same body as GET |
+| GET | `/api/settings/weight-target` | the target weight gain periods (`targets`, ordered by week), the `anchor` the target line starts from (the earliest weigh-in, `{at, grams}`, or null), and input `limits` |
+| PUT | `/api/settings/weight-target` | `{"targets": [{"start_week", "end_week", "grams_per_week"}, ...]}`: 1-10 whole-number periods, weeks counted from the first weigh-in. The first starts at week 0, each next one starts where the previous ended, `end_week` ≤ 104, `grams_per_week` 1-1000. Replaces the saved periods. 422 on bad values. Returns the same body as GET |
+| DELETE | `/api/settings/weight-target` | clears the target, so the weight chart shows no target line. Returns the same body as GET |
 | GET | `/api/events?start=&end=` | everything overlapping the window (ISO timestamps with offset) |
 | GET | `/api/summary?start=&end=` | totals for the window |
 | GET | `/api/daily?tz=&end=&start=` | totals per local calendar day (`tz` is an IANA zone; no `start` = since the first entry) |

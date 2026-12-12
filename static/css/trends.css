@@ -687,3 +687,53 @@
   #charts .avg-label { background: Canvas; }
   .recent-swatch { border: 1px solid CanvasText; }
 }
+
+/* Legend isolation (charts.js): a legend button isolates its series; the section's data-isolate names
+   it and every other data-s element is hidden. Hidden keys are dimmed (.is-off). */
+button.legend-item,
+button.recent-key {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  cursor: pointer;
+  text-align: left;
+}
+button.legend-item:focus-visible,
+button.recent-key:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
+button.legend-item[aria-pressed="true"],
+button.recent-key[aria-pressed="true"] { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.legend-item.is-off,
+.recent-key.is-off { opacity: 0.4; }
+[data-isolate="bar-sleep"] [data-s]:not([data-s="bar-sleep"]),
+[data-isolate="bar-feed"] [data-s]:not([data-s="bar-feed"]),
+[data-isolate="bar-est"] [data-s]:not([data-s="bar-est"]),
+[data-isolate="bar-wet"] [data-s]:not([data-s="bar-wet"]),
+[data-isolate="bar-dirty"] [data-s]:not([data-s="bar-dirty"]),
+[data-isolate="bar-express"] [data-s]:not([data-s="bar-express"]),
+[data-isolate="avg"] [data-s]:not([data-s="avg"]),
+[data-isolate="avg-wet"] [data-s]:not([data-s="avg-wet"]),
+[data-isolate="avg-dirty"] [data-s]:not([data-s="avg-dirty"]),
+[data-isolate="weight"] [data-s]:not([data-s="weight"]),
+[data-isolate="target"] [data-s]:not([data-s="target"]),
+[data-isolate="sleep"] [data-s]:not([data-s="sleep"]),
+[data-isolate="feed"] [data-s]:not([data-s="feed"]),
+[data-isolate="bottle"] [data-s]:not([data-s="bottle"]),
+[data-isolate="breast"] [data-s]:not([data-s="breast"]),
+[data-isolate="band"] [data-s]:not([data-s="band"]),
+[data-isolate="gap"] [data-s]:not([data-s="gap"]) { visibility: hidden; }
+
+/* The weight target: a dashed line in a colour of its own, keyed as "Target gain". */
+#charts .plot-line polyline.target-line {
+  stroke: var(--feed);
+  stroke-width: 2;
+  stroke-dasharray: 6 5;
+  stroke-linecap: butt;
+}
+#charts .swatch.swatch-target {
+  width: 14px;
+  height: 2px;
+  border-radius: 0;
+  background: repeating-linear-gradient(to right, var(--feed) 0 4px, transparent 4px 8px);
+}

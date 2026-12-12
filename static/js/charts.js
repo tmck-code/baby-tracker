@@ -12,6 +12,7 @@
 // column opens that day's entries (openList), a weigh-in diamond opens its edit sheet.
 
 import { addDays, esc, fmtDayMonth, fmtDuration, fmtKg, fmtShortDay, fmtTime, icon, startOfDay, ymd } from './util.js';
+import { weightTarget } from './api.js';
 import { entryStart, logRow } from './entries.js';
 import { openEntry, openList } from './forms.js';
 import { createLookback, fmtMl, targetOver } from './lookback.js';
@@ -80,6 +81,83 @@ function setHTML(el, html) {
 
 function setText(el, text) {
   if (el && el.textContent !== text) el.textContent = text;
+}
+
+// ── Legend isolation ─────────────────────────────────────────────────────────────────────
+// Each legend item is a button with data-series; each drawn series element carries data-s. Clicking
+// an item isolates that series on its chart (the section gets data-isolate, trends.css hides the other
+// data-s elements); clicking it again, or "restoring", shows all. The state lives here, not in the
+// DOM, so re-rendered legends and series pick it up again (applyIsolation after every fill).
+const isolated = new Map();   // chart key ('sleep', 'weight', 'lookback', 'pattern', ...) -> series key
+
+const chartKey = (root) => root.dataset.card || 'pattern';
+
+function applyIsolation(root) {
+  if (!root) return;
+  const on = isolated.get(chartKey(root)) ?? null;
+  if (on) root.dataset.isolate = on; else delete root.dataset.isolate;
+  for (const button of root.querySelectorAll('[data-series]')) {
+    const mine = button.dataset.series === on;
+    button.setAttribute('aria-pressed', String(mine));
+    button.classList.toggle('is-off', Boolean(on) && !mine);
+  }
+}
+
+function onLegend(event) {
+  const button = event.target.closest('button[data-series]');
+  if (!button) return;
+  const root = button.closest('[data-card]') || view.pattern;
+  const key  = chartKey(root);
+  const next = button.dataset.series;
+  if (isolated.get(key) === next) isolated.delete(key); else isolated.set(key, next);
+  applyIsolation(root);
+}
+
+const legendItem = (cls, text, series, extra = '') =>
+  `<button type="button" class="legend-item" data-series="${esc(series)}" aria-pressed="false"><span class="swatch ${cls}"></span>${esc(text)}${extra}</button>`;
+
+// ── Weight target ────────────────────────────────────────────────────────────────────────
+// The saved target (api.weightTarget), fetched once and again when Settings saves or clears it.
+let targetData = null;
+
+function loadTarget() {
+  Promise.resolve(weightTarget()).then((result) => {
+    targetData = result || null;
+    if (view.data && view.model && view.charts) fill(model());
+  }).catch(() => {});
+}
+
+// The target as [time ms, grams] vertices: the anchor weigh-in, then each period adds
+// grams_per_week for its weeks (counted from the anchor); nothing after the last end_week.
+function targetVertices(data) {
+  if (!data || !data.anchor || !(data.targets || []).length) return [];
+  const t0    = ms(data.anchor.at);
+  let grams   = data.anchor.grams;
+  let week    = 0;
+  const out   = [[t0, grams]];
+  for (const p of [...data.targets].sort((a, b) => a.start_week - b.start_week)) {
+    if (p.start_week > week) out.push([t0 + p.start_week * 7 * DAY_MS, grams]);
+    grams += p.grams_per_week * (p.end_week - p.start_week);
+    week   = p.end_week;
+    out.push([t0 + week * 7 * DAY_MS, grams]);
+  }
+  return out;
+}
+
+// The vertices clipped to the visible x range [from, to] (interpolating at the cut edges).
+function clipTarget(vertices, from, to) {
+  if (vertices.length < 2) return [];
+  const lo = Math.max(from, vertices[0][0]);
+  const hi = Math.min(to, vertices[vertices.length - 1][0]);
+  if (!(hi > lo)) return [];
+  const at = (t) => {
+    const k = vertices.findIndex(([vt]) => vt >= t);
+    if (k <= 0) return vertices[0][1];
+    const [ta, ga] = vertices[k - 1];
+    const [tb, gb] = vertices[k];
+    return tb === ta ? gb : ga + ((gb - ga) * (t - ta)) / (tb - ta);
+  };
+  return [[lo, at(lo)], ...vertices.filter(([t]) => t > lo && t < hi), [hi, at(hi)]];
 }
 
 // The design's rule: the mean over days that have a value, so empty days don't drag it down.
@@ -309,6 +387,7 @@ function fillLookback(m) {
     roundTop: true,
     label:  `Running total of intake in ml, left to right from now (${fmtDayMonth(m.now)}) back ${look.whole !== null ? `to ${fmtShortDay(look.first)}` : `over ${daysWord(look.span)}`}`,
     legend,
+    isolated:   () => isolated.get('lookback') ?? null,
     since:      look.since ?? undefined,
     sinceLabel: look.since !== null ? fmtShortDay(look.since) : undefined,
   });
@@ -457,8 +536,8 @@ function patternShell(empty) {
       </div>
     </div>
     <div class="legend">
-      <span class="legend-item"><span class="swatch-sleep"></span>Sleep</span>
-      <span class="legend-item"><span class="swatch-feed"></span>Feed</span>
+      <button type="button" class="legend-item" data-series="sleep" aria-pressed="false"><span class="swatch-sleep"></span>Sleep</button>
+      <button type="button" class="legend-item" data-series="feed" aria-pressed="false"><span class="swatch-feed"></span>Feed</button>
       <span class="legend-note" data-capped></span>
     </div>`;
 }
@@ -634,7 +713,7 @@ function fillColumn(section, def, m) {
     const bars = !max ? '' : values
       .map((value, k) => ({ value, cls: def.bars[k] }))
       .filter((bar) => def.side || bar.value > 0)
-      .map((bar) => `<span class="cbar ${bar.cls}${bar.value > 0 ? '' : ' is-zero'}" style="height:${percent((bar.value / scale.top) * 100)}%"></span>`)
+      .map((bar) => `<span class="cbar ${bar.cls}${bar.value > 0 ? '' : ' is-zero'}" data-s="${bar.cls}" style="height:${percent((bar.value / scale.top) * 100)}%"></span>`)
       .join('');
     const label = `${fmtShortDay(days[i])}: ${def.read(daily[i])}`;
     return `<button type="button" class="daycol" data-chart="${def.key}" data-day="${esc(daily[i].date)}" tabindex="-1" aria-haspopup="dialog" aria-label="${esc(label)}"><span class="col-in${def.side ? ' side' : ''}">${bars}</span></button>`;
@@ -655,11 +734,11 @@ function fillColumn(section, def, m) {
   }
   setHTML(section.querySelector('.plot-marks'), avgs.map((a, k) => {
     const side = sides[k];
-    return `<div class="avg-line ${a.cls || ''}" style="bottom:${percent((a.value / scale.top) * 100)}%"><span class="avg-label at-${side}">${esc(a.label)}</span></div>`;
+    return `<div class="avg-line ${a.cls || ''}" data-s="${a.cls || 'avg'}" style="bottom:${percent((a.value / scale.top) * 100)}%"><span class="avg-label at-${side}">${esc(a.label)}</span></div>`;
   }).join(''));
 
-  const item   = ([cls, text]) => `<span class="legend-item"><span class="swatch ${cls}"></span>${esc(text)}</span>`;
-  const legend = def.legend.map(item).join('') + avgs.map((a) => item([`swatch-line ${a.cls || ''}`, a.text])).join('');
+  const legend = def.legend.map(([cls, text]) => legendItem(cls, text, cls)).join('')
+    + avgs.map((a) => legendItem(`swatch-line ${a.cls || ''}`, a.text, a.cls || 'avg')).join('');
   const capped = m.daily.length > m.n ? `<span class="legend-note">Columns cover the latest ${m.n} of ${m.daily.length} days; averages cover them all.</span>` : '';
 
   setText(section.querySelector('.chart-figure'), def.figure);
@@ -712,8 +791,9 @@ function fillWeight(m) {
   m.points = [];
   if (!track) return;
 
-  const grams = m.weighIns.map((w) => w.grams);
-  const scale = weightScale(minOf(grams), maxOf(grams));
+  const grams  = m.weighIns.map((w) => w.grams);
+  const target = clipTarget(targetVertices(targetData), m.from, m.to);
+  const scale  = weightScale(minOf([...grams, ...target.map(([, g]) => g)]), maxOf([...grams, ...target.map(([, g]) => g)]));
   const lo    = scale.lo;
   const hi    = scale.top;
   fillYAxis(section, scale);
@@ -726,15 +806,19 @@ function fillWeight(m) {
   const latest = m.points[m.points.length - 1];
   const diff   = latest.grams - first.grams;
 
-  const dots = m.points.map((p) => `<button type="button" class="weigh" data-weigh="${esc(p.id)}" tabindex="-1" aria-haspopup="dialog" aria-label="${esc(`${weighWhen(p)}: ${fmtKg(p.grams)}`)}" style="left:${p.x}%;top:${p.y}%"><span class="diamond"></span></button>`).join('');
-  setHTML(track, `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${m.points.map((p) => `${p.x},${p.y}`).join(' ')}" vector-effect="non-scaling-stroke"/></svg>${dots}`);
+  const dots = m.points.map((p) => `<button type="button" class="weigh" data-weigh="${esc(p.id)}" tabindex="-1" aria-haspopup="dialog" aria-label="${esc(`${weighWhen(p)}: ${fmtKg(p.grams)}`)}" data-s="weight" style="left:${p.x}%;top:${p.y}%"><span class="diamond"></span></button>`).join('');
+  const goal = target.map(([t, g]) => `${percent(((t - m.from) / (m.to - m.from)) * 100)},${percent((1 - (g - lo) / (hi - lo)) * 100)}`).join(' ');
+  const goalLine = goal ? `<polyline class="target-line" data-s="target" points="${goal}" vector-effect="non-scaling-stroke"/>` : '';
+  setHTML(track, `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${goalLine}<polyline data-s="weight" points="${m.points.map((p) => `${p.x},${p.y}`).join(' ')}" vector-effect="non-scaling-stroke"/></svg>${dots}`);
 
   const at = new Date(latest.at);
   setText(section.querySelector('.chart-figure'), fmtKg(latest.grams));
   setText(section.querySelector('.chart-summary'), m.points.length > 1
     ? `${diff >= 0 ? 'up' : 'down'} ${Math.abs(diff)} g from ${fmtKg(first.grams)}`
     : 'One weigh-in in this range');
-  setHTML(section.querySelector('.legend'), `<span class="legend-item"><span class="swatch diamond"></span>${esc(`Weigh-in · latest ${ymd(at) === m.today ? 'today' : fmtShortDay(at)}, ${fmtTime(at)}`)}</span>`);
+  setHTML(section.querySelector('.legend'),
+    legendItem('diamond', `Weigh-in · latest ${ymd(at) === m.today ? 'today' : fmtShortDay(at)}, ${fmtTime(at)}`, 'weight')
+    + (target.length ? legendItem('swatch-target', 'Target gain', 'target') : ''));
 }
 
 function hourTicks(win) {
@@ -765,7 +849,7 @@ function fillPattern(m) {
     return `<button type="button" class="pattern-day${ymd(row.day) === m.today ? ' is-today' : ''}" data-pday="${esc(row.totals.date)}" aria-haspopup="dialog" aria-label="${esc(label)}">${esc(ROW_DAY_FMT.format(row.day))}</button>`;
   }).join('')}`);
   setHTML(grid.querySelector('.pattern-rows'), rows.map((row) => {
-    const segs = row.segs.map((s) => `<span class="seg-${s.kind}" style="left:${s.left}%;width:${s.width}%"></span>`).join('');
+    const segs = row.segs.map((s) => `<span class="seg-${s.kind}" data-s="${s.kind}" style="left:${s.left}%;width:${s.width}%"></span>`).join('');
     return `<div class="pattern-track" aria-hidden="true">${segs}</div>`;
   }).join(''));
 
@@ -891,6 +975,8 @@ function fill(m) {
   pairPattern(m);
   markDay();
   markWeigh();
+  for (const section of view.charts.querySelectorAll('[data-card]')) applyIsolation(section);
+  applyIsolation(view.pattern);
 
   if (!held || (active.isConnected && !active.hidden)) return;
   const target = view.charts.querySelector(held[0]) || view.charts.querySelector(held[1]);
@@ -1057,7 +1143,10 @@ function bind(chartsHost, patternHost) {
   if (!bound.has(chartsHost)) {
     bound.add(chartsHost);
     if (resized) resized.observe(gridOf(chartsHost));
+    chartsHost.addEventListener('click', onLegend);
     chartsHost.addEventListener('click', onClick);
+    window.addEventListener('weight-target-changed', loadTarget);
+    loadTarget();
     document.addEventListener('keydown', onInfoKey);
     document.addEventListener('click', onInfoOutside);
     chartsHost.addEventListener('keydown', onKeydown);
@@ -1066,6 +1155,7 @@ function bind(chartsHost, patternHost) {
   }
   if (!bound.has(patternHost)) {
     bound.add(patternHost);
+    patternHost.addEventListener('click', onLegend);
     patternHost.addEventListener('click', onPatternClick);
   }
 }

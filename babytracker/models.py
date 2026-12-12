@@ -573,3 +573,37 @@ class Reminder(BaseModel):
 class ReminderTicked(BaseModel):
     reminder:   Reminder
     completion: ReminderCompletion
+
+
+WEIGHT_TARGET_MAX_ROWS = 10
+WEIGHT_TARGET_MAX_WEEK = 104
+WEIGHT_TARGET_MAX_GRAMS_PER_WEEK = 1000
+
+
+class WeightTargetRow(BaseModel):
+    'One band of the weight-gain target: grams per week from start_week up to end_week'
+
+    start_week:     int = Field(ge=0, lt=WEIGHT_TARGET_MAX_WEEK)
+    end_week:       int = Field(gt=0, le=WEIGHT_TARGET_MAX_WEEK)
+    grams_per_week: int = Field(gt=0, le=WEIGHT_TARGET_MAX_GRAMS_PER_WEEK)
+
+
+class WeightTargetIn(BaseModel):
+    targets: list[WeightTargetRow] = Field(min_length=1, max_length=WEIGHT_TARGET_MAX_ROWS)
+
+
+class WeightAnchor(BaseModel):
+    at:    AwareDatetime
+    grams: int
+
+
+class WeightTargetLimits(BaseModel):
+    max_rows:           int = WEIGHT_TARGET_MAX_ROWS
+    max_week:           int = WEIGHT_TARGET_MAX_WEEK
+    max_grams_per_week: int = WEIGHT_TARGET_MAX_GRAMS_PER_WEEK
+
+
+class WeightTargetOut(BaseModel):
+    targets: list[WeightTargetRow]
+    anchor:  WeightAnchor | None
+    limits:  WeightTargetLimits = WeightTargetLimits()

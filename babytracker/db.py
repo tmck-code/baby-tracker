@@ -216,6 +216,16 @@ CREATE INDEX IF NOT EXISTS feeds_baby_id           ON feeds(baby_id);
 CREATE INDEX IF NOT EXISTS nappies_baby_id         ON nappies(baby_id);
 CREATE INDEX IF NOT EXISTS weights_baby_id         ON weights(baby_id);
 CREATE INDEX IF NOT EXISTS expresses_baby_id       ON expresses(baby_id);
+-- The Settings page weight-gain target: ordered week bands (start_week..end_week at grams_per_week).
+CREATE TABLE IF NOT EXISTS weight_targets (
+    baby_id        BIGINT,
+    position       INTEGER,
+    start_week     INTEGER,
+    end_week       INTEGER,
+    grams_per_week INTEGER,
+    created_at     TIMESTAMP
+);
+
 CREATE INDEX IF NOT EXISTS breast_settings_baby_id ON breast_settings(baby_id);
 CREATE INDEX IF NOT EXISTS reminders_baby_id       ON reminders(baby_id);
 CREATE INDEX IF NOT EXISTS memberships_baby_id     ON memberships(baby_id);
@@ -382,6 +392,32 @@ class Store:
         'Finished breast feeds weighed before and after, whenever they were'
         where = "kind = 'breast' AND ended_at IS NOT NULL AND weight_before_g IS NOT NULL AND weight_after_g IS NOT NULL"
         return self.query(f'SELECT * FROM feeds WHERE baby_id = ? AND {where}', [baby_id])
+
+    def weight_targets(self, baby_id: int) -> list[Row]:
+        'The baby weight-gain target bands, in order'
+        return self.query('SELECT * FROM weight_targets WHERE baby_id = ? ORDER BY position', [baby_id])
+
+    def replace_weight_targets(self, baby_id: int, rows: list[Row]) -> None:
+        'Replace all of the baby target bands with the given ones (none: clear)'
+        now = utcnow()
+        with self.lock:
+            self._conn.execute('BEGIN')
+            try:
+                self.query('DELETE FROM weight_targets WHERE baby_id = ?', [baby_id])
+                for position, row in enumerate(rows):
+                    self.query(
+                        'INSERT INTO weight_targets VALUES (?, ?, ?, ?, ?, ?)',
+                        [baby_id, position, row['start_week'], row['end_week'], row['grams_per_week'], now],
+                    )
+                self._conn.execute('COMMIT')
+            except Exception:
+                self._conn.execute('ROLLBACK')
+                raise
+
+    def first_weight(self, baby_id: int) -> Row | None:
+        'The earliest weigh-in of the baby, if any'
+        rows = self.query('SELECT logged_at, grams FROM weights WHERE baby_id = ? ORDER BY logged_at, id LIMIT 1', [baby_id])
+        return rows[0] if rows else None
 
     def breast_settings(self, baby_id: int) -> list[Row]:
         'Every saved settings row of the baby, in the order they take effect (same moment: in the order saved)'
