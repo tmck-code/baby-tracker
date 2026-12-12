@@ -5,7 +5,7 @@
 import { api } from './api.js';
 import { clearRateCache, openEntry } from './forms.js';
 import { toast } from './toast.js';
-import { esc, fmtDuration, fmtShortDay, fmtTime, icon } from './util.js';
+import { esc, fmtDuration, fmtKg, fmtShortDay, fmtTime, icon } from './util.js';
 
 const view = {
   host:   null,
@@ -330,10 +330,170 @@ function apply(data) {
 
 // Fetch the page's data; the returned function draws it (app.js's refresh applies only the newest load).
 export async function loadSettings(host, { onDone }) {
-  const data = await api.breastEstimate();
+  const [data] = await Promise.all([api.breastEstimate(), loadWeightTarget()]);
   return () => {
     if (view.host !== host) build(host);
     view.onDone = onDone;
     apply(data);
   };
+}
+
+// ── Weight gain target ─────────────────────────────────────────────────────────────────
+
+const wt = { host: null, data: null, rows: [], dirty: false, busy: false };
+
+const wtBox = () => wt.host.querySelector('.wt-form');
+
+function wtAlert(message) {
+  const box = wtBox().querySelector('.set-alert');
+  box.hidden = !message;
+  setText(box, message || '');
+}
+
+function wtRowHTML(row, i, last) {
+  const start = i === 0 ? 0 : wt.rows[i - 1].end_week;
+  return `
+    <div class="wt-row" data-i="${i}" role="group" aria-label="Row ${i + 1}">
+      <div class="wt-cell"><span class="wt-lbl">From week</span><output class="wt-start">${esc(start)}</output></div>
+      <label class="wt-cell"><span class="wt-lbl">To week</span><input class="input" type="number" inputmode="numeric" min="1" step="1" data-f="end_week" value="${esc(row.end_week)}"></label>
+      <label class="wt-cell"><span class="wt-lbl">g / week</span><input class="input" type="number" inputmode="numeric" min="1" step="1" data-f="grams_per_week" value="${esc(row.grams_per_week)}"></label>
+      <button type="button" class="btn btn-secondary wt-remove" data-remove="${i}" aria-label="Remove row ${i + 1}"${wt.rows.length < 2 || !last ? (wt.rows.length < 2 ? ' disabled' : '') : ''}>Remove</button>
+    </div>`;
+}
+
+function wtDraw() {
+  const limits = wt.data.limits;
+  wtBox().querySelector('[data-slot="rows"]').innerHTML = wt.rows.map((r, i) => wtRowHTML(r, i, true)).join('');
+  wtBox().querySelector('[data-add]').disabled = wt.rows.length >= limits.max_rows;
+  const a = wt.data.anchor;
+  setText(wtBox().querySelector('[data-slot="anchor"]'), a
+    ? `The line starts from the first weigh-in: ${fmtShortDay(a.at)}, ${fmtKg(a.grams)}.`
+    : 'The line starts from the first weigh-in, once there is one.');
+  setText(wtBox().querySelector('[data-slot="state"]'), wt.data.targets.length ? '' : 'No target is set.');
+}
+
+function wtApply(data) {
+  wt.data = data;
+  if (wt.dirty) return;
+  wt.rows = data.targets.length
+    ? data.targets.map((t) => ({ end_week: t.end_week, grams_per_week: t.grams_per_week }))
+    : [{ end_week: 4, grams_per_week: 200 }];
+  wtDraw();
+}
+
+function wtRead() {
+  const limits = wt.data.limits;
+  const els = [...wtBox().querySelectorAll('.wt-row')];
+  const targets = [];
+  let start = 0;
+  for (let i = 0; i < els.length; i++) {
+    const endEl = els[i].querySelector('[data-f="end_week"]');
+    const gEl   = els[i].querySelector('[data-f="grams_per_week"]');
+    const end = Number(endEl.value.trim() === '' ? NaN : endEl.value);
+    const g   = Number(gEl.value.trim() === '' ? NaN : gEl.value);
+    if (!Number.isInteger(end) || end <= start || end > limits.max_week) {
+      return { error: `Row ${i + 1}: the end week must be a whole number after week ${start} and at most ${limits.max_week}.`, focus: endEl };
+    }
+    if (!Number.isInteger(g) || g <= 0 || g > limits.max_grams_per_week) {
+      return { error: `Row ${i + 1}: grams per week must be a whole number from 1 to ${limits.max_grams_per_week}.`, focus: gEl };
+    }
+    targets.push({ start_week: start, end_week: end, grams_per_week: g });
+    start = end;
+  }
+  return { body: { targets } };
+}
+
+async function wtSend(request) {
+  if (wt.busy) return;
+  wt.busy = true;
+  const buttons = [...wt.host.querySelectorAll('button')];
+  buttons.forEach((b) => { b.disabled = true; });
+  try {
+    const data = await request();
+    wt.dirty = false;
+    wtAlert('');
+    wt.data = data;
+    wtApply(data);
+    window.dispatchEvent(new CustomEvent('weight-target-changed'));
+    toast('Weight target saved');
+  } catch (error) {
+    wtAlert(error.message);
+  } finally {
+    wt.busy = false;
+    buttons.forEach((b) => { b.disabled = false; });
+    if (wt.data) wtDraw();
+  }
+}
+
+// Copy what is typed into wt.rows so adding or removing a row keeps the other values.
+function wtSync() {
+  wtBox().querySelectorAll('.wt-row').forEach((el, i) => {
+    const e = el.querySelector('[data-f="end_week"]').value;
+    const g = el.querySelector('[data-f="grams_per_week"]').value;
+    wt.rows[i] = { end_week: e === '' ? '' : Number(e), grams_per_week: g === '' ? '' : Number(g) };
+  });
+}
+
+function wtBuild(host) {
+  host.innerHTML = `
+    <section class="panel wt-panel" aria-labelledby="wt-h">
+      <h2 id="wt-h">Weight gain target</h2>
+      <form class="wt-form" novalidate>
+        <div class="field-hint" data-slot="anchor"></div>
+        <div class="wt-rows" data-slot="rows"></div>
+        <button type="button" class="btn btn-secondary wt-add" data-add>Add row</button>
+        <div class="set-alert" role="alert" hidden></div>
+        <div class="set-actions">
+          <button type="submit" class="btn btn-primary set-save">Save</button>
+          <button type="button" class="btn btn-secondary" data-clear>Clear target</button>
+        </div>
+        <div class="field-hint" data-slot="state"></div>
+      </form>
+    </section>`;
+  wt.host = host;
+  const f = wtBox();
+  f.addEventListener('submit', (event) => {
+    event.preventDefault();
+    wtSync();
+    const { body, error, focus } = wtRead();
+    if (error) { wtAlert(error); focus.focus(); return; }
+    wtSend(() => api.saveWeightTarget(body));
+  });
+  f.addEventListener('input', () => { wt.dirty = true; wtAlert(''); wtSync(); wtRefreshStarts(); });
+  f.addEventListener('click', (event) => {
+    const rm = event.target.closest('[data-remove]');
+    if (rm && wt.rows.length > 1) {
+      wtSync();
+      wt.rows.splice(Number(rm.dataset.remove), 1);
+      wt.dirty = true;
+      wtDraw();
+    } else if (event.target.closest('[data-add]') && wt.rows.length < wt.data.limits.max_rows) {
+      wtSync();
+      const prev = wt.rows[wt.rows.length - 1];
+      const end = Math.min(Number(prev.end_week || 0) + 4, wt.data.limits.max_week);
+      wt.rows.push({ end_week: end, grams_per_week: prev.grams_per_week });
+      wt.dirty = true;
+      wtDraw();
+    } else if (event.target.closest('[data-clear]')) {
+      wtSend(() => api.resetWeightTarget());
+    }
+  });
+}
+
+function wtRefreshStarts() {
+  wtBox().querySelectorAll('.wt-start').forEach((out, i) => {
+    out.textContent = i === 0 ? '0' : String(wt.rows[i - 1].end_week);
+  });
+}
+
+async function loadWeightTarget() {
+  const host = document.getElementById('weight-target');
+  if (!host) return;
+  try {
+    const data = await api.weightTarget();
+    if (wt.host !== host) wtBuild(host);
+    wtApply(data);
+  } catch (error) {
+    // The breast estimate panel still works without this one.
+  }
 }

@@ -22,6 +22,10 @@ from babytracker.models import (
     Active,
     BreastEstimateIn,
     BreastEstimateOut,
+    WeightAnchor,
+    WeightTargetIn,
+    WeightTargetOut,
+    WeightTargetRow,
     BreastExample,
     BreastInForce,
     BreastPool,
@@ -826,6 +830,40 @@ def delete_route(table: str) -> None:
 for _table in TABLES:
     delete_route(_table)
 
+
+
+def weight_target(store: Store, baby_id: int) -> WeightTargetOut:
+    first  = store.first_weight(baby_id)
+    anchor = WeightAnchor.model_validate(first | {'at': first['logged_at']}) if first else None
+    rows   = [WeightTargetRow.model_validate(r) for r in store.weight_targets(baby_id)]
+    return WeightTargetOut(targets=rows, anchor=anchor)
+
+
+@router.get('/settings/weight-target')
+def get_weight_target(store: StoreDep, ctx: BabyCtx) -> WeightTargetOut:
+    'The saved weight-gain target bands and the earliest weigh-in they count from'
+    return weight_target(store, ctx.baby_id)
+
+
+@router.put('/settings/weight-target')
+def save_weight_target(store: StoreDep, ctx: BabyCtx, body: WeightTargetIn) -> WeightTargetOut:
+    'Replace the target bands: the first starts at week 0, each starts where the one before ended'
+    expected_start = 0
+    for row in body.targets:
+        if row.start_week != expected_start:
+            raise HTTPException(422, f'Each band must start where the previous one ended (expected week {expected_start})')
+        if row.end_week <= row.start_week:
+            raise HTTPException(422, 'Each band must end after it starts')
+        expected_start = row.end_week
+    store.replace_weight_targets(ctx.baby_id, [r.model_dump() for r in body.targets])
+    return weight_target(store, ctx.baby_id)
+
+
+@router.delete('/settings/weight-target')
+def clear_weight_target(store: StoreDep, ctx: BabyCtx) -> WeightTargetOut:
+    'Forget the weight-gain target'
+    store.replace_weight_targets(ctx.baby_id, [])
+    return weight_target(store, ctx.baby_id)
 
 def create_app(db_path: str | None = None) -> FastAPI:
     path = db_path or os.environ.get(DB_PATH_ENV, DEFAULT_DB_PATH)

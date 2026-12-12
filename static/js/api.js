@@ -66,6 +66,10 @@ export const api = {
   breastEstimate:      ()     => request('GET', 'settings/breast-estimate'),
   saveBreastEstimate:  (body) => request('PUT', 'settings/breast-estimate', body),
   resetBreastEstimate: ()     => request('DELETE', 'settings/breast-estimate'),
+  // Weight gain target: { targets: [{ start_week, end_week, grams_per_week }] }, contiguous from week 0.
+  weightTarget:      ()     => request('GET', 'settings/weight-target'),
+  saveWeightTarget:  (body) => request('PUT', 'settings/weight-target', body),
+  resetWeightTarget: ()     => request('DELETE', 'settings/weight-target'),
   create:  (table, body)    => request('POST', table, body),
   update:  (table, id, body) => request('PUT', `${table}/${id}`, body),
   stop:    (table, id, body) => request('POST', `${table}/${id}/stop`, body || {}),
