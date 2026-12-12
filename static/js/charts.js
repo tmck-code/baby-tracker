@@ -12,7 +12,7 @@
 // column opens that day's entries (openList), a weigh-in diamond opens its edit sheet.
 
 import { addDays, esc, fmtDayMonth, fmtDuration, fmtKg, fmtShortDay, fmtTime, icon, startOfDay, ymd } from './util.js';
-import { weightTarget } from './api.js';
+import { api } from './api.js';
 import { entryStart, logRow } from './entries.js';
 import { openEntry, openList } from './forms.js';
 import { createLookback, fmtMl, targetOver } from './lookback.js';
@@ -121,7 +121,7 @@ const legendItem = (cls, text, series, extra = '') =>
 let targetData = null;
 
 function loadTarget() {
-  Promise.resolve(weightTarget()).then((result) => {
+  api.weightTarget().then((result) => {
     targetData = result || null;
     if (view.data && view.model && view.charts) fill(model());
   }).catch(() => {});
