@@ -898,10 +898,13 @@ def create_app(db_path: str | None = None) -> FastAPI:
 
     @app.middleware('http')
     async def revalidate_static(request: Request, call_next):  # type: ignore[no-untyped-def]
-        'Make browsers revalidate the frontend on each load so an image rebuild is picked up immediately'
+        '''
+        Make browsers revalidate the frontend on each load so an image rebuild is picked up immediately.
+        API answers are never stored: the Today log is read from the same URL all day (midnight to
+        midnight), and a heuristically cached copy would hide an entry that was just logged.
+        '''
         response = await call_next(request)
-        if not request.url.path.startswith('/api'):
-            response.headers['Cache-Control'] = 'no-cache'
+        response.headers['Cache-Control'] = 'no-store' if request.url.path.startswith('/api') else 'no-cache'
         return response
 
     @app.get('/join/{token}', include_in_schema=False)
