@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime
 
-from babytracker import models, reminders, timer
+from babytracker import models, reminders, timer, weather
 from babytracker.auth import BabyCtx, StoreDep, accounts_router, auth_router, csrf_guard
 from babytracker.db import COMPLETIONS, REMINDERS, SETTINGS_TABLE, TABLES, QuotaExceededError, Row, Store, utcnow
 from babytracker.models import (
@@ -35,6 +35,13 @@ from babytracker.models import (
     BreastSettingsRow,
     DaySummary,
     Events,
+    HomeLocation,
+    HomeLocationIn,
+    LocationsOut,
+    WeatherDay,
+    WeatherHour,
+    WeatherLocationOut,
+    WeatherOut,
     Express,
     ExpressIn,
     ExpressStopIn,
@@ -864,6 +871,65 @@ def clear_weight_target(store: StoreDep, ctx: BabyCtx) -> WeightTargetOut:
     'Forget the weight-gain target'
     store.replace_weight_targets(ctx.baby_id, [])
     return weight_target(store, ctx.baby_id)
+
+
+def weather_location_out(store: Store, baby_id: int) -> WeatherLocationOut:
+    row = store.weather_location(baby_id)
+    return WeatherLocationOut(location=HomeLocation.model_validate(row) if row else None)
+
+
+@router.get('/weather/locations')
+def weather_locations(ctx: BabyCtx, q: str = '') -> LocationsOut:
+    'Curated cities for an empty query; Open-Meteo place search otherwise'
+    try:
+        return LocationsOut(results=weather.search_places(q))
+    except Exception:
+        raise HTTPException(status_code=503, detail='place search is unavailable right now') from None
+
+
+@router.get('/settings/weather-location')
+def get_weather_location(store: StoreDep, ctx: BabyCtx) -> WeatherLocationOut:
+    'The home location chosen for weather, if any'
+    return weather_location_out(store, ctx.baby_id)
+
+
+@router.put('/settings/weather-location')
+def save_weather_location(store: StoreDep, ctx: BabyCtx, body: HomeLocationIn) -> WeatherLocationOut:
+    'Save the home location; moving it clears this baby cached weather'
+    store.save_weather_location(ctx.baby_id, body.model_dump())
+    return weather_location_out(store, ctx.baby_id)
+
+
+@router.delete('/settings/weather-location')
+def delete_weather_location(store: StoreDep, ctx: BabyCtx) -> WeatherLocationOut:
+    'Clear the home location and this baby cached weather'
+    store.save_weather_location(ctx.baby_id, None)
+    return weather_location_out(store, ctx.baby_id)
+
+
+@router.get('/weather')
+def get_weather(store: StoreDep, ctx: BabyCtx, start: AwareDatetime, end: AwareDatetime) -> WeatherOut:
+    'Hourly temperature, humidity and day/night for the home location over [start, end)'
+    check_window(start, end)
+    row = store.weather_location(ctx.baby_id)
+    if row is None:
+        return WeatherOut(location=None, start=start, end=end, hours=[], days=[], error=False)
+    location = HomeLocation.model_validate(row)
+    # Provider HTTP calls happen without holding the Store lock, so other requests are not blocked
+    # for the length of a weather fetch; each Store method takes the lock only for its own query.
+    error     = weather.ensure_weather(store, ctx.baby_id, location, start, end, utcnow())
+    hour_rows = store.weather_hours(ctx.baby_id, start, end)
+    tz        = ZoneInfo(location.timezone)
+    first_day = start.astimezone(tz).date()
+    last_day  = (end - timedelta(microseconds=1)).astimezone(tz).date()
+    day_rows = (
+        store.weather_days(ctx.baby_id, first_day.isoformat(), last_day.isoformat())
+        if last_day >= first_day else []
+    )
+    hours = [WeatherHour.model_validate({**r, 'time': r['hour']}) for r in hour_rows]
+    days  = [WeatherDay.model_validate({**r, 'date': r['day']}) for r in day_rows]
+    return WeatherOut(location=location, start=start, end=end, hours=hours, days=days, error=error)
+
 
 def create_app(db_path: str | None = None) -> FastAPI:
     path = db_path or os.environ.get(DB_PATH_ENV, DEFAULT_DB_PATH)

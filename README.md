@@ -224,6 +224,22 @@ running. Stop the service first, run the command, then start it again.
   **There are no notifications or sounds**: a page served over plain HTTP on
   the home network cannot send any, so a reminder is only seen when the app is
   open.
+- **Weather** is shown for the home location chosen in **Settings > Weather
+  location** (a search box fills a drop-down of matching places; no browser
+  location prompt). The hourly forecast is kept for today and the next 5 days,
+  and missing past hours are fetched from Open-Meteo's historical archive. When
+  a day becomes yesterday, its forecast rows are replaced by what the weather
+  actually was (retried sooner if the archive publishes them sooner). Hours the
+  provider cannot supply are stored as `unavailable` and not fetched again.
+  Today shows a card under Reminders with the selected day's hourly temperature,
+  humidity and day/night shading, a day picker for today and the next 5 days,
+  and the times of sunrise and sunset. **Over time** has a full-width hourly
+  graph over the selected range. Weather needs outbound HTTPS access to
+  `api.open-meteo.com`, `archive-api.open-meteo.com` and
+  `geocoding-api.open-meteo.com`; no API key is required. Provider fetches are
+  logged to stderr under `babytracker.weather` (`INFO` for forecast, archive
+  and place-search fetches with date ranges and counts; `WARNING` with the
+  exception when a fetch fails), visible in `make logs`.
 
 ## Data
 
@@ -287,6 +303,11 @@ bash update.sh ~/baby-tracker-update.zip --up
 | GET | `/api/settings/weight-target` | the target weight gain periods (`targets`, ordered by week), the `anchor` the target line starts from (the earliest weigh-in, `{at, grams}`, or null), and input `limits` |
 | PUT | `/api/settings/weight-target` | `{"targets": [{"start_week", "end_week", "grams_per_week"}, ...]}`: 1-10 whole-number periods, weeks counted from the first weigh-in. The first starts at week 0, each next one starts where the previous ended, `end_week` ≤ 104, `grams_per_week` 1-1000. Replaces the saved periods. 422 on bad values. Returns the same body as GET |
 | DELETE | `/api/settings/weight-target` | clears the target, so the weight chart shows no target line. Returns the same body as GET |
+| GET | `/api/weather/locations?q=` | weather location drop-down choices: curated cities for an empty `q`, otherwise Open-Meteo geocoding matches (`place_id`, `name`, `admin1`, `country`, `country_code`, `latitude`, `longitude`, `timezone`). 503 if place search is unavailable |
+| GET | `/api/settings/weather-location` | `{location}`: the home location chosen for weather, or null |
+| PUT | `/api/settings/weather-location` | `{place_id?, name, admin1?, country?, country_code?, latitude, longitude, timezone}`: save the home location; moving it clears that baby's cached weather. 422 on bad values. Returns `{location}` |
+| DELETE | `/api/settings/weather-location` | clears the home location and cached weather. Returns `{location: null}` |
+| GET | `/api/weather?start=&end=` | hourly weather for the home location over `[start, end)`: `{location, start, end, hours: [{time, temperature_c, humidity_pct, is_day, source}], days: [{date, sunrise, sunset, source}], error}`. `source` is `actual`, `forecast` or `unavailable`; `error` is true when a provider request failed (cached rows are still returned) |
 | GET | `/api/events?start=&end=` | everything overlapping the window (ISO timestamps with offset) |
 | GET | `/api/summary?start=&end=` | totals for the window |
 | GET | `/api/daily?tz=&end=&start=` | totals per local calendar day (`tz` is an IANA zone; no `start` = since the first entry) |

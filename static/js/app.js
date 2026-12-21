@@ -10,6 +10,7 @@ import { createLookback, fmtMl, targetOver } from './lookback.js';
 import { initReminders, loadReminders, tickReminders } from './reminders.js';
 import { loadSettings } from './settings.js';
 import { toast } from './toast.js';
+import { renderTodayWeather, renderTrendsWeather } from './weather.js';
 import {
   TZ, addDays, elapsedSeconds, entryIcon, esc, fmtAgo, fmtDay, fmtDuration, fmtKg, fmtMidDay, fmtShortDay, fmtTime, fmtTimer, fmtWeekday,
   icon, otherSide, startOfDay, ymd,
@@ -30,6 +31,10 @@ const state = {
   events:      null,
   summary:     null,
   recent:      null,   // feeds for the intake look-back: the 24 hours up to now, or up to the end of a past day
+  weather:     null,   // hourly weather for the shown day (today + 5 days on today), or null when unavailable
+  weatherDay:  null,   // the day state.weather belongs to
+  trendsWeather: null, // last Over time weather response
+  trendsWeatherRange: null,
   window:      '24h',  // how far back today's look-back goes: '24h', or 'midnight' (today so far); see WINDOWS
   weight:      null,   // latest weigh-in up to the end of the shown day: { grams, at } or { grams, day }
   entries:     new Map(),
@@ -92,6 +97,7 @@ async function latestWeight(day, end, status, events) {
 }
 
 async function loadToday() {
+  const load = state.loads;
   const [day, end] = [state.day, addDays(state.day, 1)];
   // The intake look-back covers 24 hours: back from now (which reaches into yesterday), or back from
   // the end of a past day. A past day's own events already hold those, unless the day is not 24 hours long.
@@ -99,18 +105,30 @@ async function loadToday() {
   const recentFeeds = isToday()
     ? api.events(new Date(now() - back), new Date(now() + 60e3)).then((e) => e.feeds)
     : end.getTime() - day.getTime() < back ? api.events(new Date(end.getTime() - back), end).then((e) => e.feeds) : null;
+  // Weather rides along: today (and its five-day chips) cover the day plus the next five; a past day
+  // covers just that day. It is drawn when it arrives so a slow provider never holds up the dashboard.
+  const weatherEnd = isToday() ? addDays(day, 6) : end;
+  const weatherLoad = api.weather(day, weatherEnd).catch(() => null);
   const [status, events, summary, fetched] = await Promise.all(
     [api.status(), api.events(day, end), api.summary(day, end), recentFeeds]);
   const recent = fetched || events.feeds;
   const weight = await latestWeight(day, end, status, events);
   return () => {
     state.clockOffset = ms(status.now) - Date.now();
+    const dayKey = ymd(state.day);
+    if (state.weatherDay !== dayKey) { state.weather = null; state.weatherDay = dayKey; }
     Object.assign(state, { status, events, summary, weight, recent });
     renderToday();
+    weatherLoad.then((weather) => {
+      if (load !== state.loads || state.view !== 'today') return;
+      state.weather = weather;
+      renderTodayWeather($('weather'), { weather, day: state.day, today: isToday(), now: now() });
+    });
   };
 }
 
 async function loadTrends() {
+  const load   = state.loads;
   const range  = state.range;
   const today  = startOfDay(new Date());
   const params = { tz: TZ, end: ymd(today) };
@@ -121,11 +139,21 @@ async function loadTrends() {
   // a little before the first day's midnight.
   const span   = range === 'all' ? Math.max(1, days.length) : Number(range);
   const from   = Math.min((days[0] || today).getTime(), now() - span * 86400e3);
+  // Weather is secondary: fetch it alongside but do not hold the charts back for a slow provider.
+  const weatherLoad = api.weather(days[0] || today, addDays(today, 1)).catch(() => null);
   const events = await api.events(new Date(from), addDays(today, 1));
   return () => {
     syncStopwatch();
     renderHead(days[0]);
     renderTrends($('charts'), $('pattern'), { daily, days, events, range, span, now: now() }, { onDone: done });
+    const cached = state.trendsWeatherRange === range ? state.trendsWeather : null;
+    renderTrendsWeather($('weather-trends'), { weather: cached, days, range, now: now() });
+    weatherLoad.then((weather) => {
+      if (load !== state.loads || state.view !== 'trends' || state.range !== range) return;
+      state.trendsWeather = weather;
+      state.trendsWeatherRange = range;
+      renderTrendsWeather($('weather-trends'), { weather, days, range, now: now() });
+    });
   };
 }
 
@@ -591,6 +619,7 @@ function renderToday() {
   renderRunning();
   renderSince();
   renderQuick();
+  renderTodayWeather($('weather'), { weather: state.weather, day: state.day, today: isToday(), now: now() });
   renderRecent();
   renderTotals();
   renderStrip();

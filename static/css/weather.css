@@ -1,0 +1,419 @@
+/* Weather: the Today card (#weather), the Over time card (#weather-trends) and the home location
+   panel in Settings (#weather-location). Shared graph pieces are scoped wx-*. Tokens, .panel,
+   .chip, .btn and .input come from style.css; the settings alert reuses its look. */
+
+/* ── Today: phone reading order (reminders, weather, intake, totals, glance, log) ──────── */
+@media (max-width: 899px) {
+  #weather        { order: 4; }
+  #recent-section { order: 5; }
+  .totals-card    { order: 6; }
+  .glance         { order: 7; }
+  .logpanel       { order: 8; }
+}
+
+/* ── Cards ────────────────────────────────────────────────────────────────────────────── */
+
+.weather-today,
+.weather-trends {
+  --wx-h: 150px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px 16px;
+  min-width: 0;
+}
+.weather-trends {
+  --wx-h: 190px;
+  grid-column: 1 / -1;
+  gap: 10px;
+}
+.weather-today[hidden],
+.weather-trends[hidden] { display: none; }
+
+/* Header: icon chip, "Weather" over the place, headline figures on the right. */
+.wx-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+.wx-chip { flex: none; }
+.wx-head-text { flex: 1 1 140px; min-width: 0; }
+.wx-head-text h2 { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.2; }
+.wx-place {
+  margin-top: 1px;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wx-now { margin-left: auto; min-width: 0; text-align: right; }
+.wx-big { font-size: 20px; font-weight: 800; line-height: 1.15; white-space: nowrap; }
+.wx-sub { font-size: 12px; line-height: 1.3; color: var(--muted); }
+
+/* Day chips (Today + next five days): a segmented track, 44 px tall targets, scrolls if tight. */
+.wx-days {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--sunk);
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.wx-days::-webkit-scrollbar { display: none; }
+.wx-day {
+  flex: 1 0 auto;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wx-day:hover { color: var(--text); }
+.wx-day[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 700; }
+.wx-day:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Above the plot: a hint that gives way to the hourly readout without moving the graph. */
+.wx-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
+.wx-hint {
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wx-readout {
+  margin-left: auto;
+  min-width: 0;
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: var(--sunk);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wx-readout:empty { display: none; }
+.wx-bar:has(.wx-readout:not(:empty)) .wx-hint { visibility: hidden; width: 0; padding: 0; margin: 0; }
+
+/* ── Graph ─────────────────────────────────────────────────────────────────────────────── */
+
+.wx-graph {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: stretch;
+  padding-top: 6px;
+  min-width: 0;
+}
+.wx-y {
+  position: relative;
+  min-width: 38px;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.wx-y-left { grid-area: 1 / 1; }
+.wx-y-right { grid-area: 1 / 3; min-width: 36px; }
+.wx-y span { position: absolute; transform: translateY(-50%); white-space: nowrap; }
+.wx-y-left span { right: 6px; }
+.wx-y-right span { left: 6px; }
+
+.wx-plot {
+  position: relative;
+  grid-area: 1 / 2;
+  min-width: 0;
+  height: var(--wx-h);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.wx-bands { position: absolute; inset: 0; border-radius: 8px; overflow: hidden; pointer-events: none; }
+.wx-night {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--sleep) 14%, transparent);
+}
+.wx-grid { position: absolute; inset: 0; pointer-events: none; }
+.wx-grid i { position: absolute; left: 0; right: 0; height: 1px; background: var(--line); }
+.wx-grid i:last-child { background: color-mix(in srgb, var(--muted) 55%, var(--line)); }
+
+.wx-suns { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.wx-sunline { position: absolute; top: 0; bottom: 0; width: 1.5px; margin-left: -0.75px; }
+.wx-sunline.is-rise { background: color-mix(in srgb, var(--dirty) 80%, transparent); }
+.wx-sunline.is-set { background: color-mix(in srgb, var(--express) 72%, transparent); }
+.wx-sunmark {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  width: 18px;
+  height: 18px;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.wx-sunmark.is-rise { color: var(--dirty); }
+.wx-sunmark.is-set { color: var(--express); }
+
+.wx-svg {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.wx-line {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.wx-line.wx-temp { stroke: var(--feed); }
+.wx-line.wx-hum { stroke: var(--nappy); stroke-width: 2.25; stroke-dasharray: 5 4; }
+
+.wx-nowline { position: absolute; top: 0; bottom: 0; z-index: 4; width: 1.5px; margin-left: -0.75px; pointer-events: none; }
+.wx-nowline::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to bottom, var(--text) 0 3px, transparent 3px 6px);
+  opacity: 0.5;
+}
+.wx-nowtag {
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.wx-cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 5;
+  width: 1.5px;
+  margin-left: -0.75px;
+  background: var(--text);
+  opacity: 0.45;
+  pointer-events: none;
+}
+.wx-dot {
+  position: absolute;
+  z-index: 6;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.wx-dot.is-temp { background: var(--feed); }
+.wx-dot.is-hum { background: var(--nappy); }
+
+.wx-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  border-radius: 8px;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.wx-hit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.wx-x {
+  position: relative;
+  grid-area: 2 / 2;
+  height: 32px;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.15;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.wx-xtick {
+  position: absolute;
+  top: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.wx-xtick b { font-weight: 400; }
+.wx-xtick i { font-style: normal; }
+.wx-xtick.is-hour { top: 8px; flex-direction: row; }
+
+/* Sunrise and sunset times under the Today graph. */
+.wx-sun-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--muted);
+}
+.wx-sun-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.wx-sun-item.is-rise .ico { color: var(--dirty); }
+.wx-sun-item.is-set .ico { color: var(--express); }
+
+/* Legend: solid warm line for temperature, dashed blue for humidity, tint for night, icons for sun. */
+.wx-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--muted);
+}
+.wx-key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.wx-swatch { flex: none; display: block; }
+.wx-swatch.is-temp { width: 16px; height: 3px; border-radius: 2px; background: var(--feed); }
+.wx-swatch.is-hum {
+  width: 16px;
+  height: 3px;
+  background: repeating-linear-gradient(to right, var(--nappy) 0 4px, transparent 4px 7px);
+}
+.wx-swatch.is-night {
+  width: 16px;
+  height: 12px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--sleep) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sleep) 30%, transparent);
+}
+.wx-key-ico { display: inline-flex; flex: none; }
+.wx-key-ico.is-rise { color: var(--dirty); }
+.wx-key-ico.is-set { color: var(--express); }
+
+/* Empty states and the calm Settings prompt on Over time. */
+.wx-empty { display: flex; align-items: center; gap: 12px; padding: 6px 0 4px; min-width: 0; }
+.wx-empty-dot {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--feed-bg);
+  color: var(--feed);
+}
+.wx-empty-title { font-size: 15px; font-weight: 700; line-height: 1.3; }
+.wx-empty-body { font-size: 14px; line-height: 1.35; color: var(--muted); }
+.wx-prompt { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.wx-prompt-btn { min-height: 44px; }
+
+.wx-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+.wx-note .ico { flex: none; color: var(--danger); }
+
+/* ── Settings: weather location ────────────────────────────────────────────────────────── */
+
+#weather-location .wx-settings { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+#weather-location h2 { margin: 0; font-size: 16px; font-weight: 700; }
+#weather-location p { margin: 0; }
+#weather-location .wx-set-note { font-size: 14px; color: var(--muted); }
+#weather-location .wx-loc-form { display: flex; flex-direction: column; gap: 14px; }
+#weather-location .wx-current {
+  padding: 12px 16px;
+  border-radius: var(--r-tile);
+  background: var(--bg);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+#weather-location .wx-current.is-none { color: var(--muted); font-weight: 400; }
+#weather-location .field > label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; color: var(--text); }
+#weather-location .input {
+  width: 100%;
+  min-height: 52px;
+  font-size: 16px;
+  background-color: var(--bg);
+}
+#weather-location .input::placeholder { color: var(--muted); opacity: 1; }
+#weather-location .wx-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 0 42px 0 16px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23645C50' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 16px 16px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+:root[data-theme="dark"] #weather-location .wx-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23B5AA98' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+}
+#weather-location .field-hint { margin-top: 6px; font-size: 14px; color: var(--muted); }
+#weather-location .field-hint:empty { display: none; }
+#weather-location .set-alert {
+  padding: 12px 16px;
+  border-radius: var(--r-tile);
+  background: var(--danger-bg);
+  font-size: 14px;
+  font-weight: 600;
+}
+#weather-location .set-alert[hidden] { display: none; }
+#weather-location .wx-actions { display: flex; flex-direction: column; gap: 8px; }
+#weather-location .wx-actions .btn { width: 100%; min-height: var(--tap-primary); font-size: 16px; }
+
+/* ── Narrow phones and high-contrast modes ─────────────────────────────────────────────── */
+
+@media (max-width: 359px) {
+  .weather-today,
+  .weather-trends { padding-inline: 12px; }
+  .wx-y { min-width: 34px; font-size: 10px; }
+  .wx-y-right { min-width: 32px; }
+  .wx-y-left span { right: 4px; }
+  .wx-y-right span { left: 4px; }
+  .wx-day { padding: 0 8px; font-size: 12px; }
+  .wx-big { font-size: 18px; }
+}
+
+@media (forced-colors: active) {
+  .wx-night {
+    background: repeating-linear-gradient(135deg, CanvasText 0 1px, transparent 1px 5px);
+    opacity: 0.3;
+  }
+  .wx-line.wx-temp { stroke: CanvasText; stroke-width: 3; }
+  .wx-line.wx-hum { stroke: CanvasText; }
+  .wx-sunline, .wx-cursor { background: CanvasText; }
+  .wx-dot, .wx-swatch { border: 1px solid CanvasText; }
+  .wx-day[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .wx-day:focus-visible, .wx-hit:focus-visible { outline: 2px solid Highlight; }
+}

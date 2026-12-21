@@ -233,6 +233,50 @@ CREATE INDEX IF NOT EXISTS memberships_user_id     ON memberships(user_id);
 CREATE INDEX IF NOT EXISTS invites_baby_id         ON invites(baby_id);
 CREATE INDEX IF NOT EXISTS login_states_expires_at ON login_states(expires_at);
 CREATE INDEX IF NOT EXISTS sessions_user_id        ON sessions(user_id);
+
+-- Per-baby home location and cached hourly weather. Hour timestamps are naive UTC; day keys are
+-- local dates (YYYY-MM-DD) in the home timezone. Only additive tables: old databases gain them on open.
+CREATE TABLE IF NOT EXISTS weather_locations (
+    baby_id      BIGINT PRIMARY KEY,
+    place_id     BIGINT,
+    name         VARCHAR NOT NULL,
+    admin1       VARCHAR,
+    country      VARCHAR,
+    country_code VARCHAR,
+    latitude     DOUBLE NOT NULL,
+    longitude    DOUBLE NOT NULL,
+    timezone     VARCHAR NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS weather_hours (
+    baby_id       BIGINT NOT NULL,
+    hour          TIMESTAMP NOT NULL,
+    temperature_c DOUBLE,
+    humidity_pct  DOUBLE,
+    is_day        BOOLEAN,
+    source        VARCHAR NOT NULL,
+    fetched_at    TIMESTAMP NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS weather_days (
+    baby_id    BIGINT NOT NULL,
+    day        VARCHAR NOT NULL,
+    sunrise    TIMESTAMP,
+    sunset     TIMESTAMP,
+    source     VARCHAR NOT NULL,
+    fetched_at TIMESTAMP NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS weather_sync (
+    baby_id    BIGINT NOT NULL,
+    key        VARCHAR NOT NULL,
+    fetched_at TIMESTAMP NOT NULL,
+    ok         BOOLEAN NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS weather_hours_baby_hour ON weather_hours(baby_id, hour);
+CREATE INDEX IF NOT EXISTS weather_days_baby_day   ON weather_days(baby_id, day);
+CREATE INDEX IF NOT EXISTS weather_sync_baby_key   ON weather_sync(baby_id, key);
 '''
 
 TIMED_TABLES   = ('sleeps', 'feeds', 'expresses')
@@ -496,6 +540,111 @@ class Store:
         '''
         value = self.query(sql, [baby_id] * 5)[0]['t']
         return value if isinstance(value, datetime) else None
+
+    # ---- weather ----
+
+    def weather_location(self, baby_id: int) -> Row | None:
+        'The baby home weather location, if one was chosen'
+        rows = self.query('SELECT * FROM weather_locations WHERE baby_id = ?', [baby_id])
+        return rows[0] if rows else None
+
+    def _clear_weather(self, baby_id: int) -> None:
+        for table in ('weather_hours', 'weather_days', 'weather_sync'):
+            self.query(f'DELETE FROM {table} WHERE baby_id = ?', [baby_id])
+
+    def save_weather_location(self, baby_id: int, values: Row | None) -> None:
+        'Save or clear the baby home location; a new place or a move drops that baby cached weather'
+        with self.lock:
+            self._conn.execute('BEGIN')
+            try:
+                old = self.weather_location(baby_id)
+                if values is None or old is None:
+                    moved = True
+                else:
+                    moved = any(old[field] != values.get(field) for field in ('latitude', 'longitude', 'timezone'))
+                if moved:
+                    self._clear_weather(baby_id)
+                self.query('DELETE FROM weather_locations WHERE baby_id = ?', [baby_id])
+                if values is not None:
+                    columns = ('place_id', 'name', 'admin1', 'country', 'country_code', 'latitude', 'longitude', 'timezone')
+                    marks   = ', '.join('?' for _ in columns)
+                    self.query(
+                        f'INSERT INTO weather_locations (baby_id, {", ".join(columns)}) VALUES (?, {marks})',
+                        [baby_id, *(values[column] for column in columns)],
+                    )
+                self._conn.execute('COMMIT')
+            except Exception:
+                self._conn.execute('ROLLBACK')
+                raise
+
+    def weather_hours(self, baby_id: int, start: datetime, end: datetime) -> list[Row]:
+        'Stored weather hours of the baby with start <= hour < end, in time order'
+        sql = 'SELECT * FROM weather_hours WHERE baby_id = ? AND hour >= ? AND hour < ? ORDER BY hour'
+        return self.query(sql, [baby_id, start, end])
+
+    def replace_weather_hours(self, baby_id: int, start: datetime, end: datetime, rows: list[Row]) -> None:
+        'Replace the baby weather hours in [start, end) with the given rows'
+        with self.lock:
+            self._conn.execute('BEGIN')
+            try:
+                self.query('DELETE FROM weather_hours WHERE baby_id = ? AND hour >= ? AND hour < ?', [baby_id, start, end])
+                for row in rows:
+                    self.query(
+                        'INSERT INTO weather_hours (baby_id, hour, temperature_c, humidity_pct, is_day, source, fetched_at) '
+                        'VALUES (?, ?, ?, ?, ?, ?, ?)',
+                        [
+                            baby_id, row['hour'], row['temperature_c'], row['humidity_pct'],
+                            row['is_day'], row['source'], row['fetched_at'],
+                        ],
+                    )
+                self._conn.execute('COMMIT')
+            except Exception:
+                self._conn.execute('ROLLBACK')
+                raise
+
+    def weather_days(self, baby_id: int, first_day: str, last_day: str) -> list[Row]:
+        'Stored weather days of the baby from first_day through last_day inclusive, in date order'
+        sql = 'SELECT * FROM weather_days WHERE baby_id = ? AND day >= ? AND day <= ? ORDER BY day'
+        return self.query(sql, [baby_id, first_day, last_day])
+
+    def replace_weather_days(self, baby_id: int, first_day: str, last_day: str, rows: list[Row]) -> None:
+        'Replace the baby weather days from first_day through last_day inclusive with the given rows'
+        with self.lock:
+            self._conn.execute('BEGIN')
+            try:
+                self.query(
+                    'DELETE FROM weather_days WHERE baby_id = ? AND day >= ? AND day <= ?',
+                    [baby_id, first_day, last_day],
+                )
+                for row in rows:
+                    self.query(
+                        'INSERT INTO weather_days (baby_id, day, sunrise, sunset, source, fetched_at) VALUES (?, ?, ?, ?, ?, ?)',
+                        [baby_id, row['day'], row['sunrise'], row['sunset'], row['source'], row['fetched_at']],
+                    )
+                self._conn.execute('COMMIT')
+            except Exception:
+                self._conn.execute('ROLLBACK')
+                raise
+
+    def weather_sync(self, baby_id: int, key: str) -> Row | None:
+        'The last fetch record for one weather sync key of the baby'
+        rows = self.query('SELECT * FROM weather_sync WHERE baby_id = ? AND key = ?', [baby_id, key])
+        return rows[0] if rows else None
+
+    def set_weather_sync(self, baby_id: int, key: str, fetched_at: datetime, ok: bool) -> None:
+        'Record the outcome and time of one weather sync attempt for the baby'
+        with self.lock:
+            self._conn.execute('BEGIN')
+            try:
+                self.query('DELETE FROM weather_sync WHERE baby_id = ? AND key = ?', [baby_id, key])
+                self.query(
+                    'INSERT INTO weather_sync (baby_id, key, fetched_at, ok) VALUES (?, ?, ?, ?)',
+                    [baby_id, key, fetched_at, ok],
+                )
+                self._conn.execute('COMMIT')
+            except Exception:
+                self._conn.execute('ROLLBACK')
+                raise
 
     # ---- accounts ----
 
