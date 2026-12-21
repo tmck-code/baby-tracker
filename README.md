@@ -232,8 +232,9 @@ running. Stop the service first, run the command, then start it again.
   actually was (retried sooner if the archive publishes them sooner). Hours the
   provider cannot supply are stored as `unavailable` and not fetched again.
   Today shows a weather card above Day at a glance with the selected day's hourly
-  temperature, humidity and day/night shading, a day picker for today and the
-  next 5 days, and the times of sunrise and sunset. **Over time** has a full-width hourly
+  temperature, humidity and day/night shading (sunrise and sunset marked on the
+  graph), plus a compact day picker for today and the next 5 days; hovering or
+  tapping an hour updates the current temperature and humidity figures. **Over time** has a full-width hourly
   graph over the selected range. Weather needs outbound HTTPS access to
   `api.open-meteo.com`, `archive-api.open-meteo.com` and
   `geocoding-api.open-meteo.com`; no API key is required. Provider fetches are

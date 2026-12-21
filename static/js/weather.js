@@ -367,6 +367,9 @@ function nearestIndex(points, t) {
 
 // ── Today and Over time cards ───────────────────────────────────────────────────────────
 
+const placeName = (loc) => (loc && loc.name ? String(loc.name).trim() : '');
+
+// Full label for the Settings dropdown, where state/country disambiguate same-named places.
 function placeLabel(loc) {
   if (!loc) return '';
   const parts = [];
@@ -377,11 +380,6 @@ function placeLabel(loc) {
     parts.push(text);
   }
   return parts.join(', ');
-}
-
-function dayInfo(weather, dateStr) {
-  const list = (weather && weather.days) || [];
-  return list.find((d) => d.date === dateStr) || (list.length === 1 ? list[0] : null);
 }
 
 function emptyHTML(title, body) {
@@ -398,7 +396,7 @@ function emptyHTML(title, body) {
 function todayHTML(s) {
   const w = s.weather;
   const loc = w.location;
-  const place = placeLabel(loc);
+  const place = placeName(loc);
   const day = s.day;
   const todayStr = ymd(day);
   const dates = s.today ? Array.from({ length: CHIP_DAYS }, (_, i) => addDays(day, i)) : [];
@@ -420,22 +418,21 @@ function todayHTML(s) {
     const pick = nearestHour(hours, s.now);
     if (pick) {
       big = fmtTemp(pick.temperature_c);
-      sub = `Nearest hour ${fmtTime(pick.t)} · Humidity ${fmtHum(pick.humidity_pct)}`;
+      sub = `Humidity ${fmtHum(pick.humidity_pct)}`;
     } else {
       sub = 'No readings yet';
     }
   } else {
     const tv = hours.map((h) => h.temperature_c).filter(isNum);
     const hv = hours.map((h) => h.humidity_pct).filter(isNum);
-    const prefix = s.today ? '' : `${fmtShortDay(selDay)} · `;
     if (tv.length) {
       big = `${fmtTempRound(Math.max(...tv))} / ${fmtTempRound(Math.min(...tv))}`;
-      sub = `${prefix}High / low${hv.length ? ` · Humidity ${humRange(hv)}` : ''}`;
+      sub = hv.length ? `Humidity ${humRange(hv)}` : 'High / low';
     } else if (hv.length) {
       big = humRange(hv);
-      sub = `${prefix}Humidity range`;
+      sub = 'Humidity range';
     } else {
-      sub = s.today ? 'No readings' : `${prefix}No readings`;
+      sub = 'No readings';
     }
   }
 
@@ -463,20 +460,7 @@ function todayHTML(s) {
       graph = null;
       body = emptyHTML('No hourly weather yet', `Hourly readings for ${dayName} will appear here once weather data is available.`);
     } else {
-      const info = dayInfo(w, ymd(selDay));
-      const riseMs = msOf(info && info.sunrise);
-      const setMs = msOf(info && info.sunset);
-      const sunTimes = [];
-      if (riseMs != null) sunTimes.push(`<span class="wx-sun-item is-rise">${icon('sun', 14)}Sunrise ${esc(fmtTime(riseMs))}</span>`);
-      if (setMs != null) sunTimes.push(`<span class="wx-sun-item is-set">${sunsetSVG(14)}Sunset ${esc(fmtTime(setMs))}</span>`);
-      body = `
-        <div class="wx-bar">
-          <span class="wx-hint">Hover or tap for hourly readings</span>
-          <span class="wx-readout" data-wx-readout aria-live="polite"></span>
-        </div>
-        ${graph.html}
-        ${sunTimes.length ? `<div class="wx-sun-times">${sunTimes.join('')}</div>` : ''}
-        ${legendHTML(graph)}`;
+      body = `${graph.html}\n${legendHTML(graph)}`;
     }
   }
 
@@ -487,7 +471,7 @@ function todayHTML(s) {
         <h2 id="weather-title">Weather</h2>
         <div class="wx-place" title="${esc(place)}">${esc(place)}</div>
       </div>
-      <div class="wx-now">
+      <div class="wx-now" aria-live="polite">
         <div class="wx-big">${esc(big)}</div>
         <div class="wx-sub">${esc(sub)}</div>
       </div>
@@ -495,7 +479,7 @@ function todayHTML(s) {
     ${chipsHTML}
     ${body}
     ${w.error ? noteHTML() : ''}`;
-  return { html, graph };
+  return { html, graph, big, sub };
 }
 
 function trendsHTML(s) {
@@ -516,10 +500,10 @@ function trendsHTML(s) {
         <button type="button" class="btn btn-secondary wx-prompt-btn" data-view="settings">Open Settings</button>
       </div>
       ${w.error ? noteHTML() : ''}`;
-    return { html, graph: null };
+    return { html, graph: null, big: '–', sub: '' };
   }
 
-  const place = placeLabel(loc);
+  const place = placeName(loc);
   const days = Array.isArray(s.days) && s.days.length ? s.days.map((d) => startOfDay(d)) : [today];
   const startMs = startOfDay(days[0]).getTime();
   const endMs = addDays(today, 1).getTime();
@@ -545,12 +529,7 @@ function trendsHTML(s) {
       big = `${Math.round(h.min)}–${Math.round(h.max)}%`;
       sub = 'Humidity range';
     }
-    body = `
-      <div class="wx-bar">
-        <span class="wx-hint">Hover or tap for hourly readings</span>
-        <span class="wx-readout" data-wx-readout aria-live="polite"></span>
-      </div>
-      ${graph.html}
+    body = `${graph.html}
       ${legendHTML(graph)}`;
   }
 
@@ -561,14 +540,14 @@ function trendsHTML(s) {
         <h2 id="weather-trends-title">Weather</h2>
         <div class="wx-place" title="${esc(place)}">${esc(place)}</div>
       </div>
-      <div class="wx-now">
+      <div class="wx-now" aria-live="polite">
         <div class="wx-big">${esc(big)}</div>
         <div class="wx-sub">${esc(sub)}</div>
       </div>
     </header>
     ${body}
     ${w.error ? noteHTML() : ''}`;
-  return { html, graph: graph.empty ? null : graph };
+  return { html, graph: graph.empty ? null : graph, big, sub };
 }
 
 function paintToday(host, s) {
@@ -580,8 +559,10 @@ function paintToday(host, s) {
     return;
   }
   host.hidden = false;
-  const { html, graph } = todayHTML(s);
+  const { html, graph, big, sub } = todayHTML(s);
   s.graph = graph;
+  s.defaultBig = big;
+  s.defaultSub = sub;
   setHostHTML(host, s, html);
   applyActive(host, s);
 }
@@ -595,8 +576,10 @@ function paintTrends(host, s) {
     return;
   }
   host.hidden = false;
-  const { html, graph } = trendsHTML(s);
+  const { html, graph, big, sub } = trendsHTML(s);
   s.graph = graph;
+  s.defaultBig = big;
+  s.defaultSub = sub;
   setHostHTML(host, s, html);
   applyActive(host, s);
 }
@@ -636,13 +619,10 @@ function showPoint(host, s, t) {
   };
   dot('temp', p.temperature_c, g.tScale);
   dot('hum', p.humidity_pct, g.hScale);
-  const readout = host.querySelector('[data-wx-readout]');
-  if (readout) {
-    const when = s.mode === 'trends'
-      ? `${fmtWeekday(p.t)} ${new Date(p.t).getDate()} · ${fmtTime(p.t)}`
-      : fmtTime(p.t);
-    readout.textContent = `${when} · ${fmtTemp(p.temperature_c)} · ${fmtHum(p.humidity_pct)}`;
-  }
+  const big = host.querySelector('.wx-big');
+  if (big) big.textContent = fmtTemp(p.temperature_c);
+  const sub = host.querySelector('.wx-sub');
+  if (sub) sub.textContent = `Humidity ${fmtHum(p.humidity_pct)}`;
 }
 
 function clearActive(host, s) {
@@ -650,8 +630,10 @@ function clearActive(host, s) {
   const cursor = host.querySelector('[data-wx-cursor]');
   if (cursor) cursor.hidden = true;
   host.querySelectorAll('[data-wx-dot]').forEach((el) => { el.hidden = true; });
-  const readout = host.querySelector('[data-wx-readout]');
-  if (readout) readout.textContent = '';
+  const big = host.querySelector('.wx-big');
+  if (big && s.defaultBig != null) big.textContent = s.defaultBig;
+  const sub = host.querySelector('.wx-sub');
+  if (sub && s.defaultSub != null) sub.textContent = s.defaultSub;
 }
 
 function applyActive(host, s) {
@@ -789,7 +771,7 @@ function wsSyncSummary() {
   const el = wsEl('[data-wx-current]');
   if (!el) return;
   if (ws.saved) {
-    el.textContent = `Using ${placeLabel(ws.saved)}`;
+    el.textContent = `Using ${placeName(ws.saved)}`;
     el.classList.remove('is-none');
   } else {
     el.textContent = 'No home location set.';

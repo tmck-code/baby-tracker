@@ -50,12 +50,12 @@
 .wx-big { font-size: 20px; font-weight: 800; line-height: 1.15; white-space: nowrap; }
 .wx-sub { font-size: 12px; line-height: 1.3; color: var(--muted); }
 
-/* Day chips (Today + next five days): a segmented track, 44 px tall targets, scrolls if tight. */
+/* Day chips (Today + next five days): a compact segmented track that scrolls if tight. */
 .wx-days {
   display: flex;
   gap: 2px;
   min-width: 0;
-  padding: 4px;
+  padding: 3px;
   border-radius: 999px;
   background: var(--sunk);
   overflow-x: auto;
@@ -65,14 +65,14 @@
 .wx-days::-webkit-scrollbar { display: none; }
 .wx-day {
   flex: 1 0 auto;
-  min-height: 44px;
-  padding: 0 10px;
+  min-height: 32px;
+  padding: 0 8px;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
@@ -81,35 +81,6 @@
 .wx-day:hover { color: var(--text); }
 .wx-day[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 700; }
 .wx-day:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-
-/* Above the plot: a hint that gives way to the hourly readout without moving the graph. */
-.wx-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
-.wx-hint {
-  min-width: 0;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 18px;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.wx-readout {
-  margin-left: auto;
-  min-width: 0;
-  padding: 4px 10px;
-  border-radius: 10px;
-  background: var(--sunk);
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 18px;
-  text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.wx-readout:empty { display: none; }
-.wx-bar:has(.wx-readout:not(:empty)) .wx-hint { visibility: hidden; width: 0; padding: 0; margin: 0; }
 
 /* ── Graph ─────────────────────────────────────────────────────────────────────────────── */
 
@@ -273,21 +244,7 @@
 .wx-xtick i { font-style: normal; }
 .wx-xtick.is-hour { top: 8px; flex-direction: row; }
 
-/* Sunrise and sunset times under the Today graph. */
-.wx-sun-times {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--muted);
-}
-.wx-sun-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.wx-sun-item.is-rise .ico { color: var(--dirty); }
-.wx-sun-item.is-set .ico { color: var(--express); }
-
-/* Legend: solid warm line for temperature, dashed blue for humidity, tint for night, icons for sun. */
+/* Legend: solid warm line for temperature, dashed blue for humidity. */
 .wx-legend {
   display: flex;
   flex-wrap: wrap;

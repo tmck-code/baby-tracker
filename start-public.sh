@@ -44,11 +44,17 @@ fetch() {
   printf '%s' "$value"
 }
 
+echo '==> Reading secrets from KeePassXC (this can take a moment)'
+echo "    - ${client_id_entry:?}"
 GOOGLE_CLIENT_ID=$(fetch "$client_id_entry" Password)
+echo "    - ${client_secret_entry:?}"
 GOOGLE_CLIENT_SECRET=$(fetch "$client_secret_entry" Password)
+echo "    - ${tunnel_entry:?}"
 TUNNEL_TOKEN=$(fetch "$tunnel_entry" Password)
 unset db_pass
 export GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET TUNNEL_TOKEN
 
+echo '==> Building and starting the app + Cloudflare tunnel, then waiting for health checks'
+echo '    (first builds can take a few minutes)'
 exec docker compose -f docker-compose.yml -f docker-compose.public.yml \
   --profile tunnel up --build -d --wait "$@"
