@@ -334,13 +334,6 @@ function legendHTML(graph) {
   const items = [];
   if (graph.hasTemp) items.push('<span class="wx-key"><span class="wx-swatch is-temp" aria-hidden="true"></span>Temperature</span>');
   if (graph.hasHum) items.push('<span class="wx-key"><span class="wx-swatch is-hum" aria-hidden="true"></span>Humidity</span>');
-  if (graph.hasNight) items.push('<span class="wx-key"><span class="wx-swatch is-night" aria-hidden="true"></span>Night</span>');
-  if (graph.suns.some((m) => m.type === 'rise')) {
-    items.push(`<span class="wx-key"><span class="wx-key-ico is-rise" aria-hidden="true">${icon('sun', 14)}</span>Sunrise</span>`);
-  }
-  if (graph.suns.some((m) => m.type === 'set')) {
-    items.push(`<span class="wx-key"><span class="wx-key-ico is-set" aria-hidden="true">${sunsetSVG(14)}</span>Sunset</span>`);
-  }
   return items.length ? `<div class="wx-legend">${items.join('')}</div>` : '';
 }
 

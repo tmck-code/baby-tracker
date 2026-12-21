@@ -2,13 +2,15 @@
    panel in Settings (#weather-location). Shared graph pieces are scoped wx-*. Tokens, .panel,
    .chip, .btn and .input come from style.css; the settings alert reuses its look. */
 
-/* ── Today: phone reading order (reminders, weather, intake, totals, glance, log) ──────── */
-@media (max-width: 899px) {
-  #weather        { order: 4; }
-  #recent-section { order: 5; }
-  .totals-card    { order: 6; }
-  .glance         { order: 7; }
-  .logpanel       { order: 8; }
+/* Today reading order: weather sits after intake/totals and directly above Day at a glance
+   (style.css gives intake 4, totals 5, glance 6). Ties at 5 keep totals before weather on phones. */
+#weather { order: 5; }
+
+/* On the fixed-height desktop dashboard, the second column (intake, weather, glance) scrolls
+   together rather than squeezing the intake card to make room for weather and glance. */
+@media (min-width: 1080px) and (min-height: 640px) {
+  #view-today .col-b { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--muted) transparent; }
+  #view-today #recent-section { flex: none; overflow-y: visible; }
 }
 
 /* ── Cards ────────────────────────────────────────────────────────────────────────────── */
@@ -303,16 +305,7 @@
   height: 3px;
   background: repeating-linear-gradient(to right, var(--nappy) 0 4px, transparent 4px 7px);
 }
-.wx-swatch.is-night {
-  width: 16px;
-  height: 12px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--sleep) 16%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sleep) 30%, transparent);
-}
-.wx-key-ico { display: inline-flex; flex: none; }
-.wx-key-ico.is-rise { color: var(--dirty); }
-.wx-key-ico.is-set { color: var(--express); }
+
 
 /* Empty states and the calm Settings prompt on Over time. */
 .wx-empty { display: flex; align-items: center; gap: 12px; padding: 6px 0 4px; min-width: 0; }
