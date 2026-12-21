@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="/css/settings.css">
   <link rel="stylesheet" href="/css/reminders.css">
   <link rel="stylesheet" href="/css/account.css">
+  <link rel="stylesheet" href="/css/weather.css">
   <script>
     // Theme before first paint: a saved choice wins, then the OS setting, then dark.
     (function () {
@@ -112,6 +113,8 @@
           <div id="quick" class="quick" hidden></div>
           <!-- Reminders that are due, coming up or just done (reminders.js). Hidden when there are none. -->
           <section id="reminders" class="reminders" aria-labelledby="reminders-title" hidden></section>
+          <!-- Hourly weather for today, the next five days, or the past day shown (weather.js). -->
+          <section id="weather" class="panel weather-today" aria-labelledby="weather-title" hidden></section>
           <section class="panel totals-card" aria-labelledby="totals-title">
             <h2 id="totals-title">Totals</h2>
             <div id="totals" class="totals"></div>
@@ -164,6 +167,7 @@
         <p class="trends-hint">Tap for info. Pinch or drag to zoom.</p>
       </div>
       <div class="trends-grid">
+        <section id="weather-trends" class="panel weather-trends" aria-labelledby="weather-trends-title" hidden></section>
         <div id="charts"></div>
         <section id="pattern" class="panel"></section>
       </div>
@@ -180,6 +184,7 @@
       </section>
       <section id="account" class="panel account" aria-labelledby="account-title"></section>
       <section id="reminders-settings" class="panel rem-settings" aria-labelledby="rem-settings-title" hidden></section>
+      <div id="weather-location"></div>
       <div id="weight-target"></div>
       <div id="settings"></div>
     </div>

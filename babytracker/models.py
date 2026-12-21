@@ -607,3 +607,92 @@ class WeightTargetOut(BaseModel):
     targets: list[WeightTargetRow]
     anchor:  WeightAnchor | None
     limits:  WeightTargetLimits = WeightTargetLimits()
+
+
+WeatherSource = Literal['actual', 'forecast', 'unavailable']
+HomeLocationName = Annotated[str, Field(min_length=1, max_length=120)]
+
+
+class PlaceResult(BaseModel):
+    'One place from the weather location search'
+
+    place_id:     int | None
+    name:         str
+    admin1:       str | None
+    country:      str | None
+    country_code: str | None
+    latitude:     float
+    longitude:    float
+    timezone:     str
+
+
+class LocationsOut(BaseModel):
+    results: list[PlaceResult]
+
+
+class HomeLocationIn(BaseModel):
+    'The home location chosen for weather, in a save request'
+
+    place_id:     int | None       = None
+    name:         HomeLocationName
+    admin1:       str | None       = None
+    country:      str | None       = None
+    country_code: str | None       = None
+    latitude:     Annotated[float, Field(ge=-90, le=90)]
+    longitude:    Annotated[float, Field(ge=-180, le=180)]
+    timezone:     str
+
+    @field_validator('name', mode='before')
+    @classmethod
+    def trimmed(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator('timezone')
+    @classmethod
+    def known_zone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError(f'unknown timezone {value!r}') from None
+        return value
+
+
+class HomeLocation(BaseModel):
+    'The baby home location the weather is fetched for'
+
+    place_id:     int | None
+    name:         str
+    admin1:       str | None
+    country:      str | None
+    country_code: str | None
+    latitude:     float
+    longitude:    float
+    timezone:     str
+
+
+class WeatherLocationOut(BaseModel):
+    location: HomeLocation | None
+
+
+class WeatherHour(BaseModel):
+    time:          datetime
+    temperature_c: float | None
+    humidity_pct:  float | None
+    is_day:        bool | None
+    source:        WeatherSource
+
+
+class WeatherDay(BaseModel):
+    date:    str
+    sunrise: datetime | None
+    sunset:  datetime | None
+    source:  WeatherSource
+
+
+class WeatherOut(BaseModel):
+    location: HomeLocation | None
+    start:    datetime
+    end:      datetime
+    hours:    list[WeatherHour]
+    days:     list[WeatherDay]
+    error:    bool

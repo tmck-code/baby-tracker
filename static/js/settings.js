@@ -6,6 +6,7 @@ import { api } from './api.js';
 import { clearRateCache, openEntry } from './forms.js';
 import { toast } from './toast.js';
 import { esc, fmtDuration, fmtKg, fmtShortDay, fmtTime, icon } from './util.js';
+import { loadWeatherSettings } from './weather.js';
 
 const view = {
   host:   null,
@@ -330,7 +331,11 @@ function apply(data) {
 
 // Fetch the page's data; the returned function draws it (app.js's refresh applies only the newest load).
 export async function loadSettings(host, { onDone }) {
-  const [data] = await Promise.all([api.breastEstimate(), loadWeightTarget()]);
+  const [data] = await Promise.all([
+    api.breastEstimate(),
+    loadWeightTarget(),
+    loadWeatherSettings(document.getElementById('weather-location')),   // catches internally
+  ]);
   return () => {
     if (view.host !== host) build(host);
     view.onDone = onDone;

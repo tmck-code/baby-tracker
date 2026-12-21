@@ -70,6 +70,12 @@ export const api = {
   weightTarget:      ()     => request('GET', 'settings/weight-target'),
   saveWeightTarget:  (body) => request('PUT', 'settings/weight-target', body),
   resetWeightTarget: ()     => request('DELETE', 'settings/weight-target'),
+  // Weather: hourly temperature, humidity and daylight for a window, and the home location in Settings.
+  weather:              (start, end) => request('GET', `weather?${query({ start: start.toISOString(), end: end.toISOString() })}`),
+  weatherLocations:     (q = '')     => request('GET', `weather/locations?${query({ q })}`),
+  weatherLocation:      ()           => request('GET', 'settings/weather-location'),
+  saveWeatherLocation:  (body)       => request('PUT', 'settings/weather-location', body),
+  clearWeatherLocation: ()           => request('DELETE', 'settings/weather-location'),
   create:  (table, body)    => request('POST', table, body),
   update:  (table, id, body) => request('PUT', `${table}/${id}`, body),
   stop:    (table, id, body) => request('POST', `${table}/${id}/stop`, body || {}),
